@@ -197,16 +197,21 @@ test and developer tools.
 
 ---
 
-## 4. User guide: the console, workspace by workspace
+## 4. User guide: the console, section by section
 
 ### 4.1 Getting around
 
-- **Top bar**: the three workspaces (**Cold sequence**, **Reply triage**,
-  **Email Nurture**), status badges (*Connected*, *Dev*, *Dry run*), theme
-  (Auto / Light / Dark), your account, **Sign out**.
-- **Left sidebar**: the pages of each workspace, in groups you can fold. The
-  **Collapse** button at the bottom turns the sidebar into an icon rail. Both
-  are remembered in your browser.
+- **Left sidebar**, in sections: **Overview**; **Outreach** (Campaigns, Leads,
+  Drafts, Deliverability); **Replies** (Inbox, Meetings, Answer library);
+  **Email Nurture** (Dashboard, Leads, Review & schedule, Hand-offs, Content);
+  **Settings** (Email design; for admins also General, Replies, Email Nurture,
+  Diagnostics). Your account and **Sign out** are at the bottom. A red number
+  on **Drafts** counts emails waiting for a person.
+- **Header**: where you are, a warning if the backend or database is down or
+  if *Test mode: nothing is sent* (`DRY_RUN`), and the theme switch (Light /
+  Dark / Match my device).
+- **Red banner** on every page while a campaign is paused for deliverability,
+  with a link to its held emails.
 - **Toasts** (bottom right) confirm what you did; **dialogs** ask before
   anything important (a red button means it can't be undone easily).
 - Click any lead's email address to open its **Lead Journey**: everything that
@@ -214,39 +219,40 @@ test and developer tools.
 - Sessions end after 30 minutes idle (8 hours at most). Signing out here also
   signs you out of CMS.
 
-### 4.2 Cold sequence
+### 4.2 Outreach (cold sequence)
 
 | Page | What you do there |
 |---|---|
 | **Overview** | Pipeline numbers, inbox usage vs. daily cap, leads that need attention (with **Retry**), upcoming sends, **Send now** (skips only the business-hours wait) |
 | **Campaigns** | Create a campaign: pick the audience (titles, industries, countries, sources, score tiers), write the playbook (angle, value points, proof, offer, call to action, tone, banned claims), tick resources from the shared library and add campaign-only ones (title, link, type, what it says), and keep the default send days or set its own. Start, pause, resume or end it. Leads added to a paused campaign wait. Leads already in a sequence can join a campaign too: their written emails stay, their replies use its material |
-| **Enroll** | Browse every shared lead with its sequence state; tick leads to **Enroll**, **Remove** or **Enroll again**. Correct a missing job title, company or timezone when enrolling. See and edit a lead's drafted emails before they are sent |
+| **Leads** | Browse every shared lead with its sequence state; tick leads to **Enroll**, **Remove** or **Enroll again**. Correct a missing job title, company or timezone when enrolling. See and edit a lead's drafted emails before they are sent |
 | **Email design** | Signature (name, title, company, website, phone), brand colour, sign-off, opt-out line, layout (**Plain** recommended, or **Card**), whether to send HTML, and whether to add the List-Unsubscribe header. The **preview** shows each email type exactly as it arrives, on desktop or phone |
-| **Preview** *(admin)* | Have the AI write a sequence for a made-up lead; nothing is saved or sent |
-| **Settings** *(admin)* | The sending on/off switch, business hours (per region too), sequence spacing, caps, reply alert address, every runtime setting |
-| **Tools** *(admin)* | Block an address; check which persona a job title gets |
+| **Drafts** | The human check on cold emails. **Held**: emails of a campaign paused for deliverability, or held by someone; **Could not be sent**: the sending service refused them; **Upcoming**: everything waiting for its time. Each email shows *Must fix* rule problems and *Spam risk* warnings; edit it, **Rewrite with AI** (optionally with instructions), **Check again**, then **Approve** (or **Retry sending**). An email with a *Must fix* problem can't be approved without **Send anyway**. Upcoming emails can be edited or **Held** |
+| **Deliverability** | For the last 7–90 days: sent, delivered, opened, replied, bounced, address does not exist, marked as spam; each campaign with its health (*Healthy* / *Watch* / *Problem*), best reply rate first; each email of the sequence (which one gets replies); by persona; **clicked links**; and every **problem** (bounce, invalid address, block, spam complaint, unsubscribe, send error) with the reason |
+| **Settings → General** *(admin)* | The sending on/off switch, business hours (per region too), default send days, caps, who may be emailed, **deliverability limits**, the **alert address** (with a test), **Block an address** |
+| **Settings → Diagnostics** *(admin)* | Sample sequence for a made-up lead, persona check for a job title, reply-sorting accuracy test, calendar connection and free-time check. Nothing is saved or sent |
 
 **Typical day**
 
-1. Open **Overview**: anything in *Needs attention*? Fix the data and **Retry**.
-2. **Enroll** the next batch (or add leads to a running campaign).
-3. Spot-check a few drafted sequences (open a lead → its emails) before they go.
+1. Any red banner or a number on **Drafts**? Review the held / failed emails first.
+2. Open **Overview**: anything in *Needs attention*? Fix the data and **Retry**.
+3. Add the next batch on **Leads** (or to a running campaign).
+4. Spot-check **Drafts → Upcoming**; glance at **Deliverability** once a week.
 
 **Lead statuses you will see**: Waiting to draft → Drafting → Scheduled →
 Sending → Sequence finished; or Replied, Bounced, Unsubscribed, Stopped,
 Needs review (AI draft failed checks twice), Failed.
 
-### 4.3 Reply triage
+### 4.3 Replies (reply triage)
 
 | Page | What you do there |
 |---|---|
-| **Replies** | The inbox. Left: searchable list (email, company, words) with filter chips and counts (*Needs you*, *Interested*, …); ↑/↓ or j/k to move. Right: the selected reply with tabs **Reply** (AI summary, what they wrote, what happened, our answer), **Conversation** (the whole thread) and **Book a time** |
-| **Drafts** | Every AI answer: approve, edit, reject, **Redraft**. Filter waiting / sent / rejected |
+| **Inbox → Replies** | The inbox. Left: searchable list (email, company, words) with filter chips and counts (*Needs you*, *Interested*, …); ↑/↓ or j/k to move. Right: the selected reply with tabs **Reply** (AI summary, what they wrote, what happened, our answer), **Conversation** (the whole thread) and **Book a time** |
+| **Inbox → Answers to approve** | Every AI answer: approve, edit, reject, **Redraft**. Filter waiting / sent / rejected |
 | **Meetings** | Booked meetings (from replies, from the booking link, and booked by hand in Bookings), and leads offered times who haven't answered. **Check calendar now** |
-| **Follow-ups** | "Not now" leads and when their fresh sequence starts |
+| **Inbox → Snoozed** | "Not now" leads and when their fresh sequence starts |
 | **Answer library** | Approved wording the AI reuses when a reply asks the same thing (pricing, security, integrations…) |
-| **Accuracy** *(admin)* | Run the 50-reply test of the classifier |
-| **Settings** *(admin)* | Auto-send delay and kinds, confidence threshold, snooze length, meeting options (times to offer, look-ahead, minimum notice, **reminder email** hours), calendar check |
+| **Settings → Replies** *(admin)* | Auto-send delay and kinds, confidence threshold, snooze length, meeting options (times to offer, look-ahead, minimum notice, **reminder email** hours). The classifier test and calendar check are in **Diagnostics** |
 
 **What to do with a reply**
 
@@ -269,11 +275,10 @@ Unsure ones *always* wait for you.
 |---|---|
 | **Dashboard** | KPIs, performance per email, AI health (fallback rate, cost). A red **Not sending** box lists what's missing |
 | **Leads** | Every shared lead with its nurture state; tick to **Enroll** or **Remove**; open a lead to pause, resume, hand off, change persona, see the timeline |
-| **Review** | Drafts waiting for approval (pilot mode) and emails due soon; edit, approve, reject; **Send now** in dev |
-| **Calendar** | What goes out when |
+| **Review & schedule** | **To review**: drafts waiting for approval (pilot mode) and emails due soon; edit, approve, reject; **Send now** in dev. **Schedule**: what goes out when |
 | **Hand-offs** | Leads passed to sales, with the trigger and the AI summary |
 | **Content** | The 36 briefs, 18 fallback emails, and the resource library (guides, case studies) the emails may link to |
-| **Settings** *(admin)* | Pause-all, auto-enroll on score change (off by default), test mode, review mode, cadence, sending window and caps, branding and links, sales and alert addresses |
+| **Settings → Email Nurture** *(admin)* | Pause-all, auto-enroll on score change (off by default), test mode, review mode, cadence, sending window and caps, demo / pricing links and logo, sales and alert addresses. The sender's name, title, company and address come from **Email design** |
 
 Nurture leads join **only when you enroll them** (unless *Enroll on score change*
 is switched on). In `APP_ENV=dev`, emails are only sent with **Send now**.
@@ -407,7 +412,7 @@ examples. The **Answer library** gives it approved wording.
   pilot mode (every or a sample of drafts reviewed), alerts for failed jobs and
   high fallback rates.
 
-### 5.5 Engagement (Brevo)
+### 5.5 Engagement and deliverability (Brevo)
 
 Every 10 minutes the transactional event log is read (the last 2 days) and each
 event about one of *our* emails, matched by Message-ID (cold step, nurture email
@@ -420,7 +425,19 @@ or reply answer), is stored once:
 | Spam complaint | Suppressed, sequence stopped, lead marked `DNC` |
 | Unsubscribed | Suppressed, sequence stopped |
 
-Suppression also ends Email Nurture at its next send.
+Suppression also ends Email Nurture at its next send. *Invalid* (the address
+does not exist) is recorded separately from other hard bounces.
+
+**Campaign health** (`app/deliverability.py`, right after each sync): per
+campaign, over the last `window_days` (14) once `min_sent` (20) emails went
+out, bounce rate = (hard bounce + invalid + blocked) / sent and spam rate =
+complaints / sent. Over `max_bounce_rate` (5%) or `max_spam_rate` (0.3%) a
+**running campaign is paused**, every unsent email of its leads is **held**
+(`emails.held_reason`), and the alert address is emailed. Held emails, and
+the ones after them in the same sequence, are not sent until a person
+approves each in **Drafts → Held**; resuming the campaign does not release
+them. Leads outside any campaign only raise an alert (once a day). With
+`auto_pause` off every campaign only alerts.
 
 ### 5.6 Deleting a lead's data
 
@@ -692,14 +709,21 @@ cd frontend && npm install && npm run dev       # proxies /api to :8080
 | `sequence_enabled` | Cold → Settings | **Kill switch** for cold sending |
 | `business_hours`, `business_hours_by_region` | Cold → Settings | Send window, per country/timezone |
 | `step_gaps_business_days` | Cold → Settings | Spacing and length of the sequence |
-| `default_daily_cap`, batch sizes, `max_send_attempts` | Cold → Settings | Throughput and retries |
-| `contactable_lead_statuses`, `skip_if_in_email_nurture` | Cold → Settings | Who may be emailed |
-| `auto_enroll` | Cold → Settings | Auto-enroll by lead source (off) |
-| `reply_alert_email` | Cold → Settings | Who is alerted for each reply |
-| `email_style` | Cold → Email design | Signature, colour, sign-off, opt-out line, layout, HTML on/off, unsubscribe header |
-| `triage` | Reply triage → Settings | Auto-send delay and kinds, `min_confidence`, snooze, OOO default, context size, meeting options incl. `reminder_hours` |
-| `triage_snippets` | Reply triage → Answer library | Approved answers |
-| `nurture` (+ briefs, fallbacks, resources) | Email Nurture → Settings / Content | Pause-all, auto-enroll on score (off), test/pilot mode, cadence, window, caps, branding, addresses |
+| `default_daily_cap`, batch sizes, `max_send_attempts` | Settings → General | Throughput and retries |
+| `contactable_lead_statuses` | Settings → General | Who may be emailed |
+| `skip_if_in_email_nurture` | Settings → General | Skip leads in another email journey; used by the cold sequence **and** Email Nurture |
+| `deliverability` | Settings → General | `auto_pause`, `window_days`, `min_sent`, `max_bounce_rate`, `max_spam_rate` |
+| `reply_alert_email` | Settings → General → Alerts | Reply alerts, campaign-paused alerts, and Email Nurture alerts unless it has its own address |
+| `email_style` | Settings → Email design | **The one sender identity** (name, title, company, address) for every email, plus colour, sign-off, opt-out line, layout, HTML on/off, unsubscribe header |
+| `triage` | Settings → Replies | Auto-send delay and kinds, `min_confidence`, snooze, OOO default, context size, meeting options incl. `reminder_hours` |
+| `triage_snippets` | Replies → Answer library | Approved answers |
+| `nurture` (+ briefs, fallbacks, resources) | Settings → Email Nurture / Nurture → Content | Pause-all, auto-enroll on score (off), test/pilot mode, cadence, window, caps, links and logo, addresses |
+
+Removed (Dec 2026): the cold `auto_enroll` setting (a campaign's *keep adding
+new matching leads* is the one automatic path), nurture's
+`max_send_attempts` (never read), nurture's own sender name / title / company
+/ address (Email design is the one identity), the second
+`skip_if_in_email_nurture` toggle, and the raw-JSON *Advanced* editor.
 
 ---
 

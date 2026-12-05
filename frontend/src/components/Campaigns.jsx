@@ -356,7 +356,9 @@ function CampaignCard({ c, onEdit, onChanged }) {
     const words = {
       start: `Start “${c.name}”? Its leads' emails go out on schedule from now on.`,
       pause: `Pause “${c.name}”? Nothing more is sent until you resume (except to leads also in another running campaign); replies are still handled.`,
-      resume: `Resume “${c.name}”?`,
+      resume: c.paused_reason
+        ? `Resume “${c.name}”? It was paused because ${c.paused_reason}. Held emails stay held until someone approves them in Drafts.`
+        : `Resume “${c.name}”?`,
       end: `End “${c.name}” for good? Emails not sent yet are cancelled for its leads, unless a lead is also in another open campaign. Sent emails and replies stay.`,
     }[action]
     if (!(await confirmDialog(words))) return null
@@ -383,6 +385,13 @@ function CampaignCard({ c, onEdit, onChanged }) {
           {c.auto_add && c.status === 'active' && <span className="muted">adding new matches</span>}
         </div>
       </div>
+      {c.status === 'paused' && c.paused_reason && (
+        <div className="note note-critical" role="status">
+          <Badge tone="critical">Paused automatically</Badge>
+          <span>{c.paused_reason}. Its unsent emails are held: review them, fix the lead list, then resume.</span>
+          <a className="btn btn-sm" href="#drafts/held">Review held emails</a>
+        </div>
+      )}
       <Results r={c.results} />
       {open === 'audience' && <Audience campaign={c} onChanged={onChanged} />}
       {open === 'preview' && <Preview campaign={c} />}
@@ -454,7 +463,7 @@ export default function Campaigns() {
               <div className="reply-head">
                 <div className="reply-who">
                   <strong>General</strong>
-                  <span className="muted">Leads enrolled outside a campaign (Enroll tab, automatic enrollment). They are written with each persona’s usual angle.</span>
+                  <span className="muted">Leads enrolled outside a campaign (Leads page). They are written with each persona’s usual angle.</span>
                 </div>
                 <div className="reply-meta"><Badge tone="good">Always on</Badge></div>
               </div>

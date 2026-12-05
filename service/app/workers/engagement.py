@@ -12,6 +12,7 @@ the last run (an hour of overlap catches late arrivals).
 
 A new event can also act:
   hard bounce / invalid / blocked  the address is suppressed, the sequence stops
+                                   (invalid: the address does not exist)
   spam complaint                   suppressed, the sequence stops, lead marked DNC
   unsubscribed                     suppressed, the sequence stops
 Suppression also ends Email Nurture at its next send. Opens and clicks only
@@ -55,7 +56,7 @@ EVENTS = {
     "softbounce": "soft_bounce",
     "hardbounces": "hard_bounce",
     "hardbounce": "hard_bounce",
-    "invalid": "hard_bounce",
+    "invalid": "invalid",          # the address does not exist
     "blocked": "blocked",
     "spam": "spam",
     "complaint": "spam",
@@ -91,10 +92,12 @@ async def fetch_events(client: httpx.AsyncClient, api_key: str) -> list[dict[str
 
 async def act(event: str, email: str, lead_id: Optional[str]) -> Optional[str]:
     """What a new bounce, complaint or unsubscribe does. Returns a label."""
-    if event in ("hard_bounce", "blocked"):
+    if event in ("hard_bounce", "blocked", "invalid"):
         await repo.suppress(email, "hard_bounce")
         if lead_id:
-            await repo.cancel_sequence(lead_id, "bounced", "hard bounce (Brevo)")
+            why = {"invalid": "address does not exist (Brevo)", "blocked": "blocked by Brevo"}.get(
+                event, "hard bounce (Brevo)")
+            await repo.cancel_sequence(lead_id, "bounced", why)
         return "stopped_bounce"
     if event == "spam":
         await repo.suppress(email, "complaint")

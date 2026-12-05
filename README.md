@@ -21,7 +21,7 @@ Supabase (shared with other projects)
         │ Supabase REST API (PostgREST) — cold_email.* functions, secret key
         ▼
 FastAPI service (Docker)  ── APScheduler ──┬── intake worker  (every 30 min)
-                                           │     auto-enroll (if on), claim enrollments
+                                           │     campaign auto-add (if on), claim enrollments
                                            │     LangGraph: persona → draft → validate
                                            │     write emails
                                            │
@@ -77,12 +77,9 @@ or that are suppressed, and it says which reason applied. Before every send the
 shared status is checked again, so if another project marks a lead `DNC`,
 `Paid` or `Not Interested`, its sequence stops (enrollment status `stopped`).
 
-To enroll automatically, list the `public.leads.source` values to take from:
-
-```bash
-curl -X PUT localhost:8080/settings/auto_enroll -H 'Content-Type: application/json' \
-  -d '{"value": {"enabled": true, "sources": ["apollo"], "batch_size": 50}}'
-```
+To enroll automatically, create a campaign with an audience filter and switch
+on *Keep adding new matching leads* (Campaigns page); while it runs, new
+matching leads join it.
 
 Lead details are assembled at read time: email, name, timezone and status come
 from `leads`; company from the enrollment override, then `lead_profiles`, then

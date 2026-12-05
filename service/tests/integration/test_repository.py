@@ -239,14 +239,6 @@ async def test_full_lifecycle(database):
     assert (await repo.enroll_lead("L-4", CONTACTABLE, True))[0] == "no_email"
     assert (await repo.enroll_lead("nope", CONTACTABLE, True)) == ("not_found", None)
 
-    # Auto-enroll only takes the configured sources and skips what is enrolled.
-    assert await repo.auto_enroll([], CONTACTABLE, True, 50) == 0
-    assert await repo.auto_enroll(["apollo"], CONTACTABLE, True, 50) == 2
-    assert await pg.fetchval(
-        "select count(*) from cold_email.enrollments where source = 'auto'"
-    ) == 2
-    await pg.execute("delete from cold_email.enrollments where source = 'auto'")
-
     # Intake claims exactly once, and details are assembled from shared tables.
     leads = await repo.claim_leads_for_intake(10)
     assert len(leads) == 1
@@ -987,3 +979,62 @@ async def test_several_campaigns_per_lead(database, monkeypatch):
     # A stopped lead cannot join another campaign.
     c = await repo.campaign_save(None, "Later", {}, {}, False, "me@x")
     assert (await repo.campaign_enroll(c, "L-7", CONTACTABLE, True))[0] == "not_active (stopped)"
+
+
+async def test_deliverability_and_held_emails(database):
+    """0022: statistics per campaign and step, clicked links, problems,
+    automatic pause holding unsent emails, and releasing them."""
+    import json
+    from app import repository as repo
+
+    pg = database
+    await _seed(pg)
+    cid = await repo.campaign_save(None, "Banks BD", {}, {}, False, "me@x")
+    await repo.campaign_set_status(cid, "active")
+    assert (await repo.campaign_enroll(cid, "L-7", CONTACTABLE, True))[0] == "enrolled"
+    assert (await repo.enroll_lead("L-5", CONTACTABLE, True))[0] == "enrolled"
+    l7 = str(await pg.fetchval("select id from public.leads where lead_id='L-7'"))
+    l5 = str(await pg.fetchval("select id from public.leads where lead_id='L-5'"))
+    now = datetime.now(timezone.utc)
+    for lead in (l7, l5):
+        await repo.store_sequence(lead, "ciso", "keyword", "g", "m",
+                                  [{"step_number": n, "subject": f"s{n}", "body": f"b{n}"} for n in (1, 2, 3)],
+                                  [now - timedelta(days=2), now - timedelta(minutes=5), now + timedelta(days=3)])
+        await pg.execute("update cold_email.emails set status='sent', sent_at=now()-interval '1 day', message_id=$2"
+                         " where lead_id=$1::uuid and step_number=1", lead, f"<m-{lead}>")
+    for lead, event, link, reason in ((l7, "delivered", None, None), (l7, "clicked", "https://x/bb", None),
+                                      (l5, "invalid", None, "mailbox does not exist")):
+        await repo.record_email_event(f"<m-{lead}>", "x@y", event, link, reason, now)
+
+    since = now - timedelta(days=14)
+    report = await repo.deliverability_report(since)
+    assert (report["totals"]["sent"], report["totals"]["bounced"], report["totals"]["invalid"]) == (2, 1, 1)
+    by_name = {c["name"]: c for c in report["by_campaign"]}
+    assert (by_name["Banks BD"]["sent"], by_name["Banks BD"]["clicked"]) == (1, 1)
+    assert (by_name["General"]["sent"], by_name["General"]["bounced"]) == (1, 1)
+    assert [s["step"] for s in report["by_step"]] == [1]
+    assert [(l["link"], l["clicks"], l["campaigns"]) for l in await repo.link_clicks(since)] == [("https://x/bb", 1, ["Banks BD"])]
+    [problem] = await repo.delivery_problems(since, ["invalid"])
+    assert (problem["reason"], problem["step_number"]) == ("mailbox does not exist", 1)
+
+    # Pause: the campaign's unsent emails are held, and so are the ones after them.
+    assert await repo.campaign_auto_pause(cid, "bounce rate 50%") == 2
+    assert (await repo.campaign_get(cid))["paused_reason"] == "bounce rate 50%"
+    held, total = await repo.review_queue("held")
+    assert total == 2 and {h["step_number"] for h in held} == {2, 3}
+    await repo.campaign_set_status(cid, "active")
+    assert (await repo.campaign_get(cid))["paused_reason"] is None
+    claimed = await repo.claim_due_steps(10)
+    assert {str(c["lead_id"]) for c in claimed} == {l5}          # still held for the campaign's lead
+    await pg.execute("update cold_email.emails set status='pending', locked_at=null where status='sending'")
+    step2 = next(h for h in held if h["step_number"] == 2)
+    assert await repo.release_email(str(step2["id"]), "new subject", None, "me@x")
+    assert [(c["step_number"], c["subject"]) for c in await repo.claim_due_steps(10)
+            if str(c["lead_id"]) == l7] == [(2, "new subject")]
+    # A failed email comes back with fresh attempts.
+    await pg.execute("update cold_email.emails set status='failed', last_error='550' where lead_id=$1::uuid and step_number=3", l5)
+    [failed], _ = await repo.review_queue("failed")
+    assert await repo.release_email(str(failed["id"]), None, None, "me@x")
+    assert json.loads(json.dumps(dict(await pg.fetchrow(
+        "select status, attempts, last_error from cold_email.emails where id=$1", failed["id"])))) == \
+        {"status": "pending", "attempts": 0, "last_error": None}

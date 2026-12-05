@@ -294,7 +294,7 @@ Use Supabase's backups, or export the `cold_email` tables before risky changes.
 
 ## B1. Check it works
 
-1. **Tools** → type "Head of IT" → it should say *IT & infrastructure*.
+1. **Settings → Diagnostics → Persona check** → type "Head of IT" → it should say *IT & infrastructure*.
 2. **Preview** → draft for a made-up lead → you should get 4 emails. Nothing is saved.
 
 ## B2. Go-live checklist
@@ -350,14 +350,13 @@ api "localhost:8080/leads?view=available&search=acme"          # browse
 api -X POST localhost:8080/enrollments/remove -d '{"lead_ids":["<leads.id uuid>"]}'
 ```
 
-### B3.2 Turn on auto-enroll
+### B3.2 Enroll automatically
 
-```bash
-api -X PUT localhost:8080/settings/auto_enroll \
-  -d '{"value":{"enabled":true,"sources":["apollo"],"batch_size":50}}'
-```
-Every intake run (5 min) then enrolls up to 50 contactable leads whose
-`leads.source` is `apollo`. Set `"enabled": false` to stop.
+Create a campaign whose audience matches the leads (titles, industries,
+countries, sources, score) and switch on *Keep adding new matching leads*.
+While the campaign runs, every intake run adds up to 25 new matching leads.
+Pause or end the campaign to stop. (The old `auto_enroll` setting was
+removed in Dec 2026.)
 
 ### B3.3 Change business hours
 
@@ -425,7 +424,7 @@ daily limit too.
 
 ### B3.7 Block an address
 
-**Tools → Block an address**. This suppresses it and cancels its remaining emails.
+**Settings → General → Block an address**. This suppresses it and cancels its remaining emails.
 ```bash
 api -X POST 'localhost:8080/suppress?email=someone@example.com&reason=manual'
 ```
@@ -461,7 +460,8 @@ Check in this order:
 |---|---|
 | Authentication failed (SMTP) | Wrong password. Gmail needs an **App Password** |
 | Error about a missing `INBOX_X_SMTP_PASSWORD` | The inbox's `credential_ref` has no matching variable in `.env`; add it and restart |
-| Emails marked **Failed** | They hit `max_send_attempts`; the error is on the email row. Fix the cause, then retry the lead |
+| Emails marked **Failed** | They hit `max_send_attempts`; the error is on the email row. **Drafts → Could not be sent**: fix the email or address, then **Retry sending** |
+| A campaign **paused automatically** | Too many bounces or spam complaints (see **Deliverability**). Clean the lead list, fix the held emails in **Drafts → Held** and approve them, then resume the campaign |
 | Emails land in spam | Lower caps, check SPF/DKIM/DMARC for the domain, run a mail-tester check |
 
 ### Replies aren't detected
@@ -513,7 +513,7 @@ This takes effect within about a minute (settings cache). Turn it back on the sa
 
 ### Stop one lead or company
 
-- One address: **Tools → Block an address**.
+- One address: **Settings → General → Block an address**.
 - A whole domain: see [A6](#a6-emergencies).
 
 ### Wrong leads were enrolled
@@ -602,7 +602,7 @@ With `DRY_RUN=false`, using a test lead you control that has already received a 
       and a confirmation draft is written.
 - [ ] Book through the booking link instead → after **Check calendar now** the
       meeting appears and the lead's sequence stops.
-- [ ] Reply "not right now, maybe next quarter" → *Not now*; the lead shows on **Follow-ups**.
+- [ ] Reply "not right now, maybe next quarter" → *Not now*; the lead shows on **Inbox → Snoozed**.
 - [ ] Reply "please remove me" → *Unsubscribe*; no draft, and the lead is `DNC` in `public.leads`.
 - [ ] **Accuracy** → run the test set; aim for 95%.
 - [ ] Decide `auto_send_delay_minutes` and which draft kinds may auto-send (Settings).
@@ -615,7 +615,7 @@ With `DRY_RUN=false`, using a test lead you control that has already received a 
 2. **Drafts**: approve, edit or reject before the auto-send time. Approved
    drafts send within a minute.
 3. **Meetings**: upcoming bookings; leads offered times who have not answered.
-4. **Follow-ups**: snoozed "not now" leads and when they restart.
+4. **Inbox → Snoozed**: snoozed "not now" leads and when they restart.
 
 Every reply still also needs a human eye: the alert email (Cold sequence →
 Settings → reply alert address) arrives for each one.

@@ -43,23 +43,23 @@ DEFAULTS: dict[str, Any] = {
     "approval": {"mode": "none", "sample_rate": 0.2},
     "judge_min_score": 0.7,
     "max_ai_attempts": 2,
-    "max_send_attempts": 3,
     "ooo_delay_days": 5,
     # A click this soon after sending is a mail scanner, not a person.
     "bot_click_seconds": 120,
     # public.leads.status values that are never nurtured.
     "blocked_lead_statuses": ["DNC", "Paid", "Payment Pending", "Consultation Booked", "Escalated to Human"],
+    # Mirrors the console-wide setting of the same name (Settings -> Cold
+    # sequence); filled in by load(), not stored here.
     "skip_if_in_email_nurture": True,
     # Hand-off notifications and error alerts (empty: reply_alert_email).
     "sales_email": "",
     "alert_email": "",
     "fallback_alert_rate": 0.3,
+    # Nurture's own links and logo. The sender's name, title, company and
+    # address come from Email design (settings email_style), shared by every
+    # email this platform sends.
     "branding": {
-        "company_name": "Aspire Tech",
-        "company_address": "",
         "logo_url": "",
-        "sender_name": "",
-        "sender_title": "",
         "demo_url": "",
         "pricing_url": "",
     },
@@ -84,7 +84,10 @@ async def load(fresh: bool = False) -> dict[str, Any]:
     saved through the console refreshes it anyway)."""
     if fresh:
         await settings_store.refresh()
-    return merge(await settings_store.get("nurture"))
+    cfg = merge(await settings_store.get("nurture"))
+    # One switch for both services: leads in the other email journey.
+    cfg["skip_if_in_email_nurture"] = bool(await settings_store.get("skip_if_in_email_nurture"))
+    return cfg
 
 
 async def save(changes: dict[str, Any]) -> dict[str, Any]:

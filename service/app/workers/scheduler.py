@@ -16,13 +16,14 @@ from typing import Any
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
+from app import deliverability
 from app.config import get_settings
 from app.nurture import alerts as nurture_alerts
 from app.nurture import enroll as nurture_enroll
 from app.nurture import jobs as nurture_jobs
 from app.nurture import options as nurture_options
 from app.nurture import replies as nurture_replies
-from app.workers import calendar_sync, engagement, intake, poller, reminders, sender, triage
+from app.workers import calendar_sync, intake, poller, reminders, sender, triage
 
 log = logging.getLogger(__name__)
 
@@ -160,7 +161,8 @@ def start() -> AsyncIOScheduler:
     # The day-before meeting reminder, and what Brevo saw happen to our emails.
     for job_id, fn, seconds in (
         ("reminders", reminders.run_once, s.reminder_interval_seconds),
-        ("engagement", engagement.run_once, s.engagement_interval_seconds),
+        # Brevo events, then campaign health (auto-pause, alerts).
+        ("engagement", deliverability.tick, s.engagement_interval_seconds),
     ):
         _scheduler.add_job(
             _guard(job_id, fn),

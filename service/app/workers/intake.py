@@ -1,8 +1,9 @@
 """Intake worker: ready_for_outreach -> generated sequence -> sequence_ready.
 
 Leads come from the shared ``public.leads`` table but only enter outreach once
-enrolled in ``cold_email.enrollments`` (via POST /enroll, or auto-enroll when
-it is switched on in settings).
+enrolled in ``cold_email.enrollments``: by hand (Leads page, a campaign's
+"Add leads") or automatically by a running campaign with "keep adding new
+matching leads" on.
 """
 
 from __future__ import annotations
@@ -93,21 +94,6 @@ async def process_lead(lead: dict) -> str:
     return "sequence_ready"
 
 
-async def _auto_enroll() -> int:
-    cfg = await settings_store.get("auto_enroll") or {}
-    if not cfg.get("enabled"):
-        return 0
-    added = await repo.auto_enroll(
-        sources=[str(x) for x in cfg.get("sources") or []],
-        contactable_statuses=await settings_store.contactable_statuses(),
-        skip_if_in_nurture=bool(await settings_store.get("skip_if_in_email_nurture")),
-        limit=int(cfg.get("batch_size", 50)),
-    )
-    if added:
-        log.info("auto-enrolled %d lead(s)", added)
-    return added
-
-
 async def _auto_add_to_campaigns(per_campaign: int = 25) -> int:
     """Active campaigns with "add new matching leads" on take up to
     ``per_campaign`` new matches each tick. Never raises (before 0017 there
@@ -141,9 +127,6 @@ async def run_once() -> dict[str, int]:
     to_campaigns = await _auto_add_to_campaigns()
     if to_campaigns:
         counts["added_to_campaigns"] = to_campaigns
-    enrolled = await _auto_enroll()
-    if enrolled:
-        counts["auto_enrolled"] = enrolled
 
     batch_size = int(await settings_store.get("intake_batch_size"))
     rows = await repo.claim_leads_for_intake(batch_size)

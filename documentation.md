@@ -234,8 +234,9 @@ Each email has its own status: `pending` → `sending` → `sent`, or `cancelled
 
 ### B4.1 Enrollment — who gets in
 
-A lead enters outreach only through `POST /enroll` (the **Enroll** page), or
-through **auto-enroll** if you switch it on for chosen `leads.source` values.
+A lead enters outreach only through `POST /enroll` (the **Leads** page), a
+campaign's **Add leads**, or a running campaign with *keep adding new
+matching leads* on.
 
 A lead is refused, with the reason shown, when it:
 
@@ -278,7 +279,7 @@ Routing order:
 3. Otherwise the **LLM classifies** the title.
 4. No title at all goes to `ciso`.
 
-Check any title without drafting: **Tools** page, or `GET /route?job_title=...`.
+Check any title without drafting: **Settings → Diagnostics → Persona check**, or `GET /route?job_title=...`.
 
 ### B4.4 Drafting — the AI pipeline (LangGraph)
 
@@ -375,7 +376,7 @@ The first time an inbox is polled, the mail already in it is skipped.
 | `llm_min_body_chars` / `llm_max_body_chars` | `120` / `2200` | Draft length limits |
 | `contactable_lead_statuses` | New, No Answer, Busy, Call Later, In Progress | Which `leads.status` values may be emailed |
 | `skip_if_in_email_nurture` | `true` | Refuse leads already in another journey |
-| `auto_enroll` | off | `{"enabled", "sources", "batch_size"}` |
+| `deliverability` | auto-pause on, 14 days, 20 sent, 5% / 0.3% | `{"auto_pause", "window_days", "min_sent", "max_bounce_rate", "max_spam_rate"}`: campaign health limits |
 | `reply_alert_email` | empty | Who gets an email for each new reply |
 
 ### B5.3 Inboxes
@@ -409,10 +410,11 @@ different provider can override host, port and TLS in its `config` JSON.
 | Tab | Use it to |
 |---|---|
 | **Overview** | See the numbers, pipeline, inbox usage vs. cap, leads that need attention (with **Retry**); run workers; **Send now**. Refreshes every 30 s |
-| **Enroll** | Browse every shared lead with its sequence state; enroll or remove; enroll by ID with corrections |
-| **Preview** | Try the AI on a made-up lead; nothing is saved |
-| **Settings** | The on/off switch for sending, the reply alert address, and every runtime setting |
-| **Tools** | Block an address; check a job title's persona |
+| **Leads** | Browse every shared lead with its sequence state; enroll or remove; enroll by ID with corrections |
+| **Drafts** | Held, failed and upcoming cold emails: problems and spam warnings, edit, **Rewrite with AI**, approve, hold |
+| **Deliverability** | Sent / delivered / opened / replied / bounced / invalid / spam per campaign, per email and per persona; clicked links; every problem |
+| **Settings → General** | The on/off switch for sending, schedule, limits, deliverability limits, alert address, block an address |
+| **Settings → Diagnostics** | Try the AI on a made-up lead, check a job title's persona, classifier accuracy, calendar check |
 
 ## B8. Code map
 
@@ -421,7 +423,8 @@ service/app/
   graph/             LangGraph: persona.py, draft.py, validate.py, prompts.py, build.py
   workers/           intake.py, sender.py, poller.py, alerts.py
 frontend/src/components/
-  Dashboard.jsx, NeedsAttention.jsx, Enroll.jsx, Preview.jsx, Settings.jsx, Tools.jsx
+  Dashboard.jsx, NeedsAttention.jsx, Enroll.jsx, Campaigns.jsx, DraftReview.jsx, Deliverability.jsx,
+  Settings.jsx, AlertSettings.jsx, Diagnostics.jsx (Preview.jsx, Tools.jsx, triage/Accuracy.jsx inside)
 ```
 
 ## B9. Known limitations
@@ -579,12 +582,11 @@ through the classifier (target 95%). From the command line:
 
 | Tab | Use it to |
 |---|---|
-| **Replies** | Every reply with its category and confidence; correct a category and re-run |
-| **Drafts** | Approve, edit or reject reply drafts before they auto-send |
+| **Inbox → Replies** | Every reply with its category and confidence; correct a category and re-run |
+| **Inbox → Answers to approve** | Approve, edit or reject reply drafts before they auto-send |
+| **Inbox → Snoozed** | Snoozed "not now" leads and when they restart |
 | **Meetings** | Booked meetings and leads offered times; **Check calendar now** |
-| **Follow-ups** | Snoozed "not now" leads and when they restart |
-| **Accuracy** | Run the 50-reply test set |
-| **Settings** | The `triage` setting; calendar check (**Check free times**) |
+| **Settings → Replies** | The `triage` setting. The 50-reply test and the calendar check are in **Diagnostics** |
 
 ## C7. Code map
 
@@ -750,11 +752,11 @@ are taken and no reply drafts are written):
 | `daily_cap` / `batch_size` | `50` / `20` | Sending limits |
 | `generate_hours_ahead` | `24` | How early emails are written |
 | `approval` | `none`, sample 0.2 | Review mode: `none` / `all` / `sample` |
-| `judge_min_score`, `max_ai_attempts`, `max_send_attempts` | `0.7`, `2`, `3` | Quality and retries |
+| `judge_min_score`, `max_ai_attempts` | `0.7`, `2` | Quality and retries |
 | `ooo_delay_days`, `bot_click_seconds` | `5`, `120` | Reply / click handling |
 | `blocked_lead_statuses` | DNC, Paid, Payment Pending, Consultation Booked, Escalated to Human | Never nurtured |
 | `sales_email`, `alert_email` | empty (= `reply_alert_email`) | Hand-off and error notifications |
-| `branding` | company name, address, logo, sender, demo / pricing URL | Email layout and links |
+| `branding` | logo, demo / pricing URL | Links and logo (sender name, title, company and address come from `email_style`, Email design) |
 | `token_prices` | per million tokens | Cost estimate on the dashboard |
 
 Briefs, fallbacks and resources start from `service/app/nurture/content.py`;
@@ -790,7 +792,7 @@ edits are stored in `cold_email.settings`.
 | **Review** | Approve, edit or reject drafts (pilot mode); emails due soon; **Send now** in dev |
 | **Hand-offs** | Leads handed to sales, with trigger and summary |
 | **Content** | Briefs, fallback emails, resource library |
-| **Settings** | Pause-all, test mode, review mode, branding and links, limits |
+| **Settings** | Pause-all, test mode, review mode, links and logo, limits |
 
 ## D7. Code map
 

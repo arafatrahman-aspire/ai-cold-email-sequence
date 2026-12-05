@@ -6,7 +6,10 @@ import { Badge } from '../ui.jsx'
 // used the standard text instead of an AI draft in the last 24 hours.
 export default function AiBanner() {
   const [ai, setAi] = useState(null)
+  // The alert threshold from Email Nurture settings (30% when it can't be read).
+  const [threshold, setThreshold] = useState(0.3)
   useEffect(() => {
+    api.nurtureSettings().then((r) => setThreshold(Number(r.settings?.fallback_alert_rate) || 0.3)).catch(() => {})
     const end = new Date()
     const start = new Date(end.getTime() - 24 * 3600 * 1000)
     api.nurtureStats(start.toISOString(), end.toISOString())
@@ -15,7 +18,7 @@ export default function AiBanner() {
   }, [])
   if (!ai || !ai.fallbacks) return null
   const rate = ai.written ? ai.fallbacks / ai.written : 1
-  const serious = rate >= 0.3
+  const serious = rate >= threshold
   return (
     <div className={`note ${serious ? 'note-critical' : 'note-warning'}`} role="status">
       <Badge tone={serious ? 'critical' : 'warning'}>{serious ? 'AI unavailable' : 'Standard text used'}</Badge>

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api.js'
 import { DRAFT_KINDS } from '../../labels.js'
-import { AlertSettings } from '../Replies.jsx'
 import { NumberInput, Row, Toggle } from '../settingsControls.jsx'
 import { Badge, Card, ErrorNote, Spinner, useAction, toast } from '../ui.jsx'
 
@@ -35,7 +34,7 @@ function validate(d) {
   return e
 }
 
-function CalendarCard() {
+export function CalendarCard() {
   const [tz, setTz] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
   const [{ result: status, error: statusError }, loadStatus] = useAction(() => api.calendarStatus())
   const [{ busy, error, result }, check] = useAction(() => api.calendarSlots(tz))
@@ -209,8 +208,7 @@ export default function TriageSettings() {
         </div>
       </Card>
 
-      <CalendarCard />
-      <AlertSettings />
+      <p className="muted">Calendar connection and free-time checks: Diagnostics. Alert emails: General settings.</p>
 
       {(dirty || saveError || saved) && (
         <div className={`save-bar ${dirty ? 'is-dirty' : ''}`} role="status">

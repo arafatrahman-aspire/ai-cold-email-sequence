@@ -35,8 +35,15 @@ DEFAULTS: dict[str, Any] = {
     "llm_min_body_chars": 120,
     "contactable_lead_statuses": ["New", "No Answer", "Busy", "Call Later", "In Progress"],
     "skip_if_in_email_nurture": True,
-    "auto_enroll": {"enabled": False, "sources": [], "batch_size": 50},
     "reply_alert_email": "",
+    # Campaign health (app/deliverability.py): over the last window_days, once
+    # a campaign has sent min_sent emails, a bounce rate (hard bounce, invalid
+    # address, blocked) or spam-complaint rate above these pauses it, holds its
+    # unsent emails for review and sends an alert.
+    "deliverability": {
+        "auto_pause": True, "window_days": 14, "min_sent": 20,
+        "max_bounce_rate": 0.05, "max_spam_rate": 0.003,
+    },
     "triage": {
         "enabled": True,
         "auto_send_delay_minutes": 120,
@@ -194,6 +201,15 @@ async def email_style() -> dict[str, Any]:
     except Exception:
         stored = {}
     return {**DEFAULTS["email_style"], **(stored if isinstance(stored, dict) else {})}
+
+
+async def deliverability_config() -> dict[str, Any]:
+    """Campaign-health thresholds over their defaults; never fails."""
+    try:
+        stored = await get("deliverability")
+    except Exception:
+        stored = {}
+    return {**DEFAULTS["deliverability"], **(stored if isinstance(stored, dict) else {})}
 
 
 async def triage_snippets() -> list[dict[str, Any]]:

@@ -48,14 +48,15 @@ def render(
     demo_fallback: str = "",
     style: Optional[dict[str, Any]] = None,
 ) -> Rendered:
-    """``style`` is the shared email design (settings ``email_style``): it fills
-    the signature and footer fields nurture's own branding leaves empty, and
-    gives the accent colour."""
+    """``style`` is the shared email design (settings ``email_style``): the
+    sender's name, title, company and address (one identity for every email;
+    values from before it was shared are used only where it is empty), and
+    the accent colour."""
     style = style or {}
     brand = dict(branding)
     for mine, shared in (("sender_name", "name"), ("sender_title", "title"), ("company_name", "company"),
                          ("company_address", "address")):
-        if not str(brand.get(mine) or "").strip() and style.get(shared):
+        if str(style.get(shared) or "").strip():
             brand[mine] = style[shared]
     if not brand.get("demo_url") and demo_fallback:
         brand["demo_url"] = demo_fallback

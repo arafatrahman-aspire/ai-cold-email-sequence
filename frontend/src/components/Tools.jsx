@@ -1,9 +1,11 @@
+// Small tools used on the General settings page (Block an address) and the
+// Diagnostics page (Which persona?).
 import { useState } from 'react'
 import { api } from '../api.js'
 import { PERSONAS } from '../labels.js'
 import { Badge, Card, ErrorNote, Field, Spinner, useAction } from './ui.jsx'
 
-function Suppress() {
+export function BlockAddress() {
   const [email, setEmail] = useState('')
   const [reason, setReason] = useState('manual')
   const [{ busy, error, result }, submit] = useAction(() => api.suppress(email.trim(), reason))
@@ -51,7 +53,7 @@ function Suppress() {
   )
 }
 
-function Router() {
+export function PersonaCheck() {
   const [title, setTitle] = useState('')
   const [{ busy, error, result }, check] = useAction(() => api.route(title.trim()))
   return (
@@ -80,21 +82,5 @@ function Router() {
         </div>
       )}
     </Card>
-  )
-}
-
-export default function Tools() {
-  return (
-    <div className="stack">
-      <div className="toolbar">
-        <div>
-          <h1>Tools</h1>
-        </div>
-      </div>
-      <div className="grid-2">
-        <Suppress />
-        <Router />
-      </div>
-    </div>
   )
 }

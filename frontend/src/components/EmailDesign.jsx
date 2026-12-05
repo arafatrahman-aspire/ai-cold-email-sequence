@@ -58,7 +58,7 @@ export default function EmailDesign() {
       <ErrorNote error={loadError} onRetry={loadStyle} />
 
       <div className="design-grid">
-        <Card title="Signature and look" subtitle="Used by every email. The sender's name is the inbox's display name unless you set one here.">
+        <Card title="Signature and look" subtitle="One identity for every email: cold emails, reply answers, reminders and Email Nurture. The sender's name is the inbox's display name unless you set one here.">
           {!style ? <Spinner /> : (
             <div className="campaign-form">
               <div className="campaign-row">
@@ -76,7 +76,7 @@ export default function EmailDesign() {
                   </span>
                 </Field>
               </div>
-              <Field label="Company address" hint="Shown in the nurture footer (required for marketing email in many countries)">
+              <Field label="Company address" hint="Shown in the Email Nurture footer (required for marketing email in many countries)">
                 <input value={style.address} onChange={set('address')} />
               </Field>
               <div className="campaign-row">
@@ -88,7 +88,7 @@ export default function EmailDesign() {
                 </Field>
                 <Field label="Sign-off (cold emails)"><input value={style.sign_off} onChange={set('sign_off')} placeholder="Best," /></Field>
               </div>
-              <Field label="Opt-out line (cold emails)" hint="One quiet line under the signature. Empty: none (the unsubscribe header is always sent).">
+              <Field label="Opt-out line (cold emails)" hint="One quiet line under the signature. Empty: none. Email Nurture always adds its own unsubscribe link.">
                 <input value={style.opt_out} onChange={set('opt_out')} />
               </Field>
               <div className="campaign-toggle">

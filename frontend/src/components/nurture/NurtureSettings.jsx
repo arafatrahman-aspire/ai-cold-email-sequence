@@ -162,9 +162,6 @@ export default function NurtureSettings() {
           <Row label="Never nurture lead statuses" description="Shared lead statuses that keep a lead out (customers are always kept out).">
             <TagInput value={draft.blocked_lead_statuses} placeholder="Status, Enter" onChange={(v) => set({ blocked_lead_statuses: v })} />
           </Row>
-          <Row label="Skip leads in another email journey" description="Leads already in the other project's email journey (email_nurture_state).">
-            <Toggle label="Skip other journeys" checked={draft.skip_if_in_email_nurture} onChange={(v) => set({ skip_if_in_email_nurture: v })} />
-          </Row>
         </div>
       </Card>
 
@@ -228,13 +225,8 @@ export default function NurtureSettings() {
         </div>
       </Card>
 
-      <Card title="Branding and links" subtitle="The layout around every email and where its buttons lead.">
+      <Card title="Links and logo" subtitle="Where the buttons in nurture emails lead. The sender's name, title, company and postal address are set once for every email in Settings → Email design.">
         <div className="set-rows">
-          <TextRow label="Company name" value={draft.branding.company_name} onChange={(v) => setIn('branding', { company_name: v })} />
-          <TextRow label="Postal address" description="Required in marketing email footers." value={draft.branding.company_address}
-            onChange={(v) => setIn('branding', { company_address: v })} />
-          <TextRow label="Sender name" value={draft.branding.sender_name} onChange={(v) => setIn('branding', { sender_name: v })} />
-          <TextRow label="Sender title" value={draft.branding.sender_title} onChange={(v) => setIn('branding', { sender_title: v })} />
           <TextRow label="Logo URL" error={errors.logo_url} description="An https:// image; leave empty for no logo."
             value={draft.branding.logo_url} onChange={(v) => setIn('branding', { logo_url: v })} />
           <TextRow label="Demo link" error={errors.demo_url} description="Empty: the calendar's booking link (CALCOM_BOOKING_URL or the Microsoft Bookings page)."

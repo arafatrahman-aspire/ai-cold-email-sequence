@@ -175,24 +175,6 @@ async def campaign_results() -> list[dict[str, Any]]:
     return await db.rows("campaign_results")
 
 
-async def auto_enroll(
-    sources: list[str],
-    contactable_statuses: list[str],
-    skip_if_in_nurture: bool,
-    limit: int,
-) -> int:
-    """Enroll up to ``limit`` contactable leads from the given sources."""
-    if not sources:
-        return 0
-    return int(await db.rpc(
-        "auto_enroll",
-        p_sources=sources,
-        p_contactable=contactable_statuses,
-        p_skip_nurture=skip_if_in_nurture,
-        p_limit=limit,
-    ))
-
-
 async def list_enrollments(
     statuses: list[str] | None = None, limit: int = 100
 ) -> list[dict[str, Any]]:
@@ -754,3 +736,39 @@ async def lead_engagement(lead_id: str, limit: int = 200) -> list[dict[str, Any]
         if _not_installed(exc):
             return []
         raise
+
+
+# --- deliverability (0022_deliverability.sql) ---------------------------------
+
+async def deliverability_report(since: datetime) -> dict[str, Any]:
+    return await db.rpc("deliverability_report", p_since=since) or {}
+
+
+async def link_clicks(since: datetime, limit: int = 100) -> list[dict[str, Any]]:
+    return await db.rows("link_clicks", p_since=since, p_limit=limit)
+
+
+async def delivery_problems(since: datetime, kinds: Optional[list[str]] = None,
+                            limit: int = 200) -> list[dict[str, Any]]:
+    return await db.rows("delivery_problems", p_since=since, p_kinds=kinds, p_limit=limit)
+
+
+async def review_queue(kind: str, campaign_id: Optional[str] = None, search: Optional[str] = None,
+                       limit: int = 50, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
+    rows = await db.rows("review_queue", p_kind=kind, p_campaign_id=campaign_id, p_search=search,
+                         p_limit=limit, p_offset=offset)
+    total = int(rows[0]["total"]) if rows else 0
+    return [{k: v for k, v in r.items() if k != "total"} for r in rows], total
+
+
+async def release_email(email_id: str, subject: Optional[str], body: Optional[str], user: str) -> bool:
+    return bool(await db.rpc("release_email", p_id=email_id, p_subject=subject, p_body=body, p_user=user))
+
+
+async def hold_email(email_id: str, reason: str, user: str) -> bool:
+    return bool(await db.rpc("hold_email", p_id=email_id, p_reason=reason, p_user=user))
+
+
+async def campaign_auto_pause(campaign_id: str, reason: str) -> int:
+    """Emails held, or -1 when the campaign was not running."""
+    return int(await db.rpc("campaign_auto_pause", p_id=campaign_id, p_reason=reason))

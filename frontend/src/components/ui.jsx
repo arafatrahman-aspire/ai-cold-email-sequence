@@ -266,3 +266,23 @@ export function ConfirmHost() {
     </Modal>
   )
 }
+
+// Several views of one page, switched by a segmented control. views:
+// [[id, label, element, count?]]. The choice lives in the address (#page/view).
+export function Views({ views, value, onChange }) {
+  const current = views.find(([id]) => id === value) || views[0]
+  return (
+    <div className="stack">
+      <div className="seg views" role="tablist">
+        {views.map(([id, label, , count]) => (
+          <button key={id} type="button" role="tab" aria-selected={current[0] === id}
+            className={current[0] === id ? 'is-active' : ''} onClick={() => onChange(id)}>
+            {label}
+            {count > 0 && <span className="seg-count">{count}</span>}
+          </button>
+        ))}
+      </div>
+      {current[2]}
+    </div>
+  )
+}

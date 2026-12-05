@@ -21,11 +21,13 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
-from app import campaigns, db, regions, repository as repo, settings_store
+from app import campaigns, db, deliverability, regions, repository as repo, settings_store
 from app.auth import SessionAuth, is_admin, read_auth_config
 from app.config import get_settings
 from app.graph.build import generate_sequence
+from app.graph.draft import rewrite_email
 from app.graph.persona import keyword_persona
+from app.graph.validate import check_email
 from app.llm.factory import close_gateway
 from app.mail.base import Inbox, IncomingMessage, MailError, OutgoingMessage
 from app.mail.factory import close_transports, get_sender
@@ -750,6 +752,168 @@ async def campaign_action(campaign_id: UUID, action: str) -> dict:
     return {"campaign": await repo.campaign_get(str(campaign_id)), "stopped": stopped}
 
 
+# ---------------------------------------------------------------------------
+# Deliverability (0022_deliverability.sql): statistics, campaign health,
+# and the review queue for held / failed / upcoming cold emails
+# ---------------------------------------------------------------------------
+
+PROBLEM_KINDS = {"bounced", "invalid", "blocked", "soft_bounce", "spam", "unsubscribed",
+                 "send_failed", "mailbox_bounce"}
+REVIEW_KINDS = {"held", "failed", "upcoming"}
+
+
+def _since(days: int) -> datetime:
+    return datetime.now(timezone.utc) - timedelta(days=max(1, min(int(days), 365)))
+
+
+@app.get("/deliverability", dependencies=[Depends(require_user)])
+async def deliverability_overview(days: Optional[int] = None) -> dict:
+    """What happened to cold emails: totals, per campaign (with health), per
+    email of the sequence, per persona, and the most clicked links."""
+    cfg = await settings_store.deliverability_config()
+    window = int(days or cfg["window_days"])
+    since = _since(window)
+    report, links = await asyncio.gather(repo.deliverability_report(since), repo.link_clicks(since, 50))
+    campaigns_out = [{**row, "health": deliverability.health(row, cfg)}
+                     for row in report.get("by_campaign") or []]
+    return {"days": window, "since": since.isoformat(), "config": cfg,
+            "totals": {**(report.get("totals") or {}),
+                       "health": deliverability.health(report.get("totals") or {}, cfg)},
+            "by_campaign": campaigns_out, "by_step": report.get("by_step") or [],
+            "by_persona": report.get("by_persona") or [], "links": links}
+
+
+@app.get("/deliverability/problems", dependencies=[Depends(require_user)])
+async def deliverability_problems(days: int = 30, kind: Optional[str] = None, limit: int = 200) -> dict:
+    kinds = _csv(kind, PROBLEM_KINDS, "kind")
+    return {"problems": await repo.delivery_problems(_since(days), kinds, max(1, min(limit, 1000)))}
+
+
+@app.get("/deliverability/links", dependencies=[Depends(require_user)])
+async def deliverability_links(days: int = 30) -> dict:
+    return {"links": await repo.link_clicks(_since(days), 500)}
+
+
+@app.get("/deliverability/alerts", dependencies=[Depends(require_user)])
+async def deliverability_alerts() -> dict:
+    """For the console banner: campaigns paused for deliverability, and how
+    many emails wait for review."""
+    try:
+        rows, (_, held), (_, failed) = await asyncio.gather(
+            repo.campaign_list(), repo.review_queue("held", limit=1), repo.review_queue("failed", limit=1))
+    except db.DatabaseError as exc:
+        if "review_queue" in str(exc) or "paused_reason" in str(exc):
+            return {"paused": [], "held": 0, "failed": 0, "setup": "run 0022_deliverability.sql"}
+        raise
+    paused = [{"id": c["id"], "name": c["name"], "reason": c.get("paused_reason"),
+               "paused_at": c.get("auto_paused_at")}
+              for c in rows if c.get("status") == "paused" and c.get("auto_paused_at")]
+    return {"paused": paused, "held": held, "failed": failed}
+
+
+@app.get("/review/emails", dependencies=[Depends(require_user)])
+async def review_emails(kind: str = "held", campaign_id: Optional[UUID] = None, search: Optional[str] = None,
+                        limit: int = 50, offset: int = 0) -> dict:
+    """Cold emails for a person: held (deliverability), failed (could not be
+    sent) or upcoming. Each comes with its rule problems and spam warnings."""
+    if kind not in REVIEW_KINDS:
+        raise HTTPException(status_code=422, detail=f"kind: {', '.join(sorted(REVIEW_KINDS))}")
+    rows, total = await repo.review_queue(kind, str(campaign_id) if campaign_id else None,
+                                          (search or "").strip()[:100] or None,
+                                          max(1, min(limit, 200)), max(0, offset))
+    for r in rows:
+        r["check"] = await check_email(int(r["step_number"]), r["subject"], r["body"])
+    return {"emails": rows, "total": total}
+
+
+class ReviewText(BaseModel):
+    lead_id: UUID
+    subject: str = Field(default="", max_length=300)
+    body: str = Field(default="", max_length=20000)
+
+
+class ReviewRewrite(BaseModel):
+    lead_id: UUID
+    instructions: str = Field(default="", max_length=800)
+
+
+class ReviewRelease(BaseModel):
+    lead_id: Optional[UUID] = None
+    subject: Optional[str] = Field(default=None, max_length=300)
+    body: Optional[str] = Field(default=None, max_length=20000)
+    # Send it even though it breaks a rule (a person decided).
+    force: bool = False
+
+
+class ReviewHold(BaseModel):
+    reason: str = Field(default="", max_length=300)
+
+
+async def _review_email(lead_id: str, email_id: str) -> tuple[dict, dict, int]:
+    """(email, lead, number of emails in the sequence)."""
+    emails = await repo.lead_emails(lead_id)
+    email = next((e for e in emails if str(e["id"]) == email_id), None)
+    lead = await repo.lead_for_step(lead_id)
+    if email is None or lead is None:
+        raise HTTPException(status_code=404, detail="no such email for this lead")
+    steps = max(int(e["step_number"]) for e in emails)
+    return email, lead, steps
+
+
+@app.post("/review/emails/{email_id}/check", dependencies=[Depends(require_user)])
+async def review_check(email_id: UUID, body: ReviewText) -> dict:
+    """Rules (with the lead's campaign bans) and spam warnings for edited text."""
+    email, _, _ = await _review_email(str(body.lead_id), str(email_id))
+    ctx = await campaigns.for_lead(str(body.lead_id))
+    return await check_email(int(email["step_number"]), body.subject or email["subject"],
+                             body.body or email["body"], ctx.playbook.get("banned_claims"))
+
+
+@app.post("/review/emails/{email_id}/rewrite", dependencies=[Depends(require_user)])
+async def review_rewrite(email_id: UUID, body: ReviewRewrite) -> dict:
+    """An AI rewrite of one email, fixing its problems. Nothing is saved: the
+    person reviews it, then saves or releases it."""
+    email, lead, steps = await _review_email(str(body.lead_id), str(email_id))
+    ctx = await campaigns.for_lead(str(body.lead_id))
+    lead = {**lead, "playbook": ctx.playbook, "resources": ctx.resources}
+    banned = ctx.playbook.get("banned_claims")
+    current = await check_email(int(email["step_number"]), email["subject"], email["body"], banned)
+    try:
+        out = await rewrite_email(lead, lead.get("persona") or "ciso", int(email["step_number"]), steps,
+                                  email["subject"], email["body"],
+                                  current["problems"] + current["warnings"], body.instructions)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"the AI could not rewrite it: {exc}")
+    out["check"] = await check_email(int(email["step_number"]), out["subject"], out["body"], banned)
+    return out
+
+
+@app.post("/review/emails/{email_id}/release")
+async def review_release(email_id: UUID, body: ReviewRelease, user: dict = Depends(require_user)) -> dict:
+    """Approve a held or failed email (with the edited text, if given)."""
+    if (body.subject or body.body) and not body.force:
+        if body.lead_id is None:
+            raise HTTPException(status_code=422, detail="lead_id is needed to check edited text")
+        email, _, _ = await _review_email(str(body.lead_id), str(email_id))
+        ctx = await campaigns.for_lead(str(body.lead_id))
+        problems = (await check_email(int(email["step_number"]), body.subject or email["subject"],
+                                      body.body or email["body"], ctx.playbook.get("banned_claims")))["problems"]
+        if problems:
+            raise HTTPException(status_code=422, detail="; ".join(problems))
+    if not await repo.release_email(str(email_id), body.subject, body.body, user.get("email") or "someone"):
+        raise HTTPException(status_code=409, detail="this email is no longer held, failed or waiting")
+    return {"ok": True}
+
+
+@app.post("/review/emails/{email_id}/hold")
+async def review_hold(email_id: UUID, body: ReviewHold, user: dict = Depends(require_user)) -> dict:
+    """Keep an upcoming email from being sent until someone releases it."""
+    who = user.get("email") or "someone"
+    if not await repo.hold_email(str(email_id), body.reason or f"held by {who}", who):
+        raise HTTPException(status_code=409, detail="this email is no longer waiting, or is already held")
+    return {"ok": True}
+
+
 @app.get("/leads/{lead_id}/journey", dependencies=[Depends(require_user)])
 async def lead_journey(lead_id: UUID) -> dict:
     """One lead's whole story: cold emails, replies and how they were read,
@@ -797,23 +961,6 @@ async def send_now(lead_id: Optional[UUID] = None) -> dict:
 INBOX_EVENT_TYPES = {"reply", "unsubscribe", "bounce", "auto_reply", "unknown"}
 
 
-@app.get("/replies", dependencies=[Depends(require_user)])
-async def replies(type: str = "reply", limit: int = 50) -> dict:
-    """What prospects sent back, newest first, with the lead it belongs to.
-
-    ``type`` takes comma-separated values from reply, unsubscribe, bounce,
-    auto_reply, or ``all``.
-    """
-    types = None if type == "all" else [t.strip() for t in type.split(",") if t.strip()]
-    unknown = set(types or []) - INBOX_EVENT_TYPES
-    if unknown:
-        raise HTTPException(status_code=422, detail=f"unknown type: {', '.join(sorted(unknown))}")
-    events = await repo.list_inbox_events(types, max(1, min(limit, 200)))
-    for e in events:
-        e["gmail_link"] = alerts.gmail_link(e["inbox_email"], e["message_id"])
-    return {"replies": events}
-
-
 @app.post("/replies/test-alert", dependencies=[Depends(require_admin)])
 async def test_reply_alert() -> dict:
     """Send a sample reply alert to reply_alert_email, to check the setup."""
@@ -858,6 +1005,21 @@ async def stats() -> dict:
     return await repo.stats()
 
 
+class DeliverabilityConfig(BaseModel):
+    auto_pause: bool = True
+    window_days: int = Field(default=14, ge=1, le=90)
+    min_sent: int = Field(default=20, ge=1, le=10000)
+    max_bounce_rate: float = Field(default=0.05, gt=0, le=1)
+    max_spam_rate: float = Field(default=0.003, gt=0, le=1)
+
+
+def _deliverability_value(value: object) -> dict:
+    try:
+        return DeliverabilityConfig.model_validate(value).model_dump()
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"deliverability settings: {exc}")
+
+
 @app.get("/settings", dependencies=[Depends(require_user)])
 async def read_settings() -> dict:
     return {"settings": await settings_store.all_rows()}
@@ -865,6 +1027,8 @@ async def read_settings() -> dict:
 
 @app.put("/settings/{key}", dependencies=[Depends(require_admin)])
 async def write_setting(key: str, update: SettingUpdate) -> dict:
+    if key == "deliverability":
+        update.value = _deliverability_value(update.value)
     await settings_store.set_value(key, update.value, update.description)
     return {"key": key, "value": update.value}
 

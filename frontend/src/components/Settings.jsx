@@ -7,7 +7,6 @@ import {
   NumberInput,
   RegionsEditor,
   Row,
-  TagInput,
   Toggle,
   WeekdayPicker,
   describeDays,
@@ -16,6 +15,8 @@ import {
   regionsToRows,
   rowsToRegions,
 } from './settingsControls.jsx'
+import AlertSettings from './AlertSettings.jsx'
+import { BlockAddress } from './Tools.jsx'
 import { Badge, Card, ErrorNote, Spinner, useAction, toast } from './ui.jsx'
 
 // Mirrors the backend's defaults, used when a setting is not in the table yet.
@@ -34,10 +35,10 @@ const DEFAULTS = {
   llm_min_body_chars: 120,
   contactable_lead_statuses: ['New', 'No Answer', 'Busy', 'Call Later', 'In Progress'],
   skip_if_in_email_nurture: true,
-  auto_enroll: { enabled: false, sources: [], batch_size: 50 },
-  reply_alert_email: '',
+  deliverability: { auto_pause: true, window_days: 14, min_sent: 20, max_bounce_rate: 0.05, max_spam_rate: 0.003 },
 }
-const KNOWN_KEYS = new Set([...Object.keys(DEFAULTS), 'sequence_enabled'])
+// Only these are edited (and saved) here; other settings have their own pages.
+const KEYS = Object.keys(DEFAULTS)
 
 // public.leads.status values (supabase/existing_schema.sql).
 const LEAD_STATUSES = [
@@ -60,8 +61,10 @@ const SECTIONS = [
   ['set-schedule', 'Schedule'],
   ['set-limits', 'Sending limits'],
   ['set-who', 'Who can be emailed'],
+  ['set-deliverability', 'Deliverability'],
   ['set-ai', 'AI drafting'],
-  ['set-notify', 'Notifications'],
+  ['set-notify', 'Alerts'],
+  ['set-block', 'Block an address'],
 ]
 
 const words = (chars) => Math.round((Number(chars) || 0) / 6)
@@ -112,12 +115,12 @@ function validate(d) {
   else if (d.llm_min_body_chars >= d.llm_max_body_chars) e.body_chars = 'The minimum must be below the maximum.'
 
   if (!d.contactable_lead_statuses.length) e.contactable_lead_statuses = 'Pick at least one, or nobody can be emailed.'
-  const ae = d.auto_enroll
-  if (ae.enabled && !ae.sources?.length) e.auto_enroll = 'Add at least one source, or turn auto-enroll off.'
-  else if (!isInt(ae.batch_size, 1, 500)) e.auto_enroll = 'Leads per run: use a whole number from 1 to 500.'
 
-  const email = String(d.reply_alert_email || '').trim()
-  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) e.reply_alert_email = 'That does not look like an email address.'
+  const dl = d.deliverability
+  if (!isInt(dl.window_days, 1, 90)) e.dl_window = 'Use 1 to 90 days.'
+  if (!isInt(dl.min_sent, 1, 10000)) e.dl_min = 'Use a whole number from 1.'
+  if (!(dl.max_bounce_rate > 0 && dl.max_bounce_rate <= 1)) e.dl_bounce = 'Use a percentage above 0.'
+  if (!(dl.max_spam_rate > 0 && dl.max_spam_rate <= 1)) e.dl_spam = 'Use a percentage above 0.'
   return e
 }
 
@@ -133,8 +136,8 @@ function KillSwitch({ enabled, onSaved }) {
           </div>
           <p className="muted">
             {enabled
-              ? 'Due emails go out on schedule. Turn off to stop all sending immediately; this saves right away.'
-              : 'All sending is paused. Drafting and reply checks still run. Turn on to resume.'}
+              ? 'Cold emails and approved reply answers go out on schedule. Turn off to stop both immediately; this saves right away.'
+              : 'Cold emails and reply answers are paused. Drafting and reading replies still run. Turn on to resume.'}
           </p>
         </div>
         <Toggle
@@ -161,47 +164,19 @@ function Section({ id, title, subtitle, children }) {
   )
 }
 
-function AdvancedEditor({ settingKey, value, description, onChange }) {
-  const [text, setText] = useState(JSON.stringify(value, null, 2))
-  const [error, setError] = useState(null)
-  useEffect(() => setText(JSON.stringify(value, null, 2)), [value])
-  return (
-    <Row label={<code>{settingKey}</code>} description={description} error={error}>
-      <textarea
-        className="code"
-        spellCheck={false}
-        rows={Math.min(8, text.split('\n').length)}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value)
-          try {
-            onChange(JSON.parse(e.target.value))
-            setError(null)
-          } catch {
-            setError('Not valid JSON yet.')
-          }
-        }}
-      />
-    </Row>
-  )
-}
-
 export default function Settings() {
   const [original, setOriginal] = useState(null)
-  const [descriptions, setDescriptions] = useState({})
   const [draft, setDraft] = useState(null)
   const [savedAt, setSavedAt] = useState(null)
 
   const [{ busy: loading, error: loadError }, load] = useAction(async () => {
     const res = await api.settings()
     const values = { ...DEFAULTS }
-    const desc = {}
     for (const s of res.settings || []) {
-      values[s.key] = s.value
-      desc[s.key] = s.description
+      if (KEYS.includes(s.key) || s.key === 'sequence_enabled') values[s.key] = s.value
     }
+    values.deliverability = { ...DEFAULTS.deliverability, ...(values.deliverability || {}) }
     setOriginal(values)
-    setDescriptions(desc)
     setDraft(toDraft(values))
   })
 
@@ -263,17 +238,18 @@ export default function Settings() {
   const bh = draft.business_hours
   const setBH = (patch) => set('business_hours')({ ...bh, ...patch })
   const gaps = draft.step_gaps_business_days
-  const ae = draft.auto_enroll
-  const setAE = (patch) => set('auto_enroll')({ ...ae, ...patch })
   const lastGap = Number(gaps[gaps.length - 1]) || 0
-  const advancedKeys = Object.keys(draft).filter((k) => !KNOWN_KEYS.has(k))
+  const dl = draft.deliverability
+  const setDL = (patch) => set('deliverability')({ ...dl, ...patch })
+  const pctIn = (v) => (v === '' ? '' : Math.round(v * 1000) / 10)
+  const pctOut = (v) => (v === '' ? '' : Number(v) / 100)
 
   return (
     <div className="stack settings-page">
       <div className="toolbar">
         <div>
-          <h1>Settings</h1>
-          <p className="muted">Changes apply within a minute of saving. No restart needed.</p>
+          <h1>General settings</h1>
+          <p className="muted">How cold emails are scheduled and checked. Changes apply within a minute of saving. No restart needed.</p>
         </div>
         {loading && <Spinner />}
       </div>
@@ -321,8 +297,8 @@ export default function Settings() {
           <WeekdayPicker label="Work days" value={bh.weekdays} onChange={(d) => setBH({ weekdays: d })} />
         </Row>
         <Row
-          label="Sequence"
-          description={`${gaps.length} email${gaps.length === 1 ? '' : 's'} over ${lastGap} business day${lastGap === 1 ? '' : 's'}. A reply, bounce or unsubscribe stops the rest automatically.`}
+          label="Default send days"
+          description={`${gaps.length} email${gaps.length === 1 ? '' : 's'} over ${lastGap} business day${lastGap === 1 ? '' : 's'}. A campaign can set its own days. A reply, bounce or unsubscribe stops the rest automatically.`}
           error={errors.step_gaps_business_days}
           onReset={resetter('step_gaps_business_days')}
         >
@@ -372,27 +348,37 @@ export default function Settings() {
         </Row>
         <Row
           label="Skip leads in another email journey"
-          description="Don't enroll a lead who already has an email-nurture journey, so nobody gets two campaigns at once."
+          description="Don't enroll a lead who already has an email journey from another system, so nobody gets two at once. Applies to the cold sequence and Email Nurture."
         >
           <Toggle label="Skip leads in another email journey" checked={draft.skip_if_in_email_nurture === true} onChange={set('skip_if_in_email_nurture')} />
         </Row>
+      </Section>
+
+      <Section id="set-deliverability" title="Deliverability" subtitle="Protects your sending reputation. Numbers come from Brevo (bounces, addresses that do not exist, spam complaints).">
         <Row
-          label="Auto-enroll"
-          description="Enroll allowed leads from the listed sources automatically, every drafting run. When off, leads only come in through the Enroll page."
-          error={errors.auto_enroll}
+          label="Pause a campaign automatically"
+          description={dl.auto_pause
+            ? 'A running campaign over a limit below is paused, its unsent emails are held for review (Drafts → Held), and an alert is sent.'
+            : 'Off: a campaign over a limit only triggers an alert; it keeps sending.'}
         >
-          <div className="stack-sm">
-            <label className="toggle-line">
-              <Toggle label="Auto-enroll" checked={ae.enabled === true} onChange={(v) => setAE({ enabled: v })} />
-              <span>{ae.enabled ? 'On' : 'Off'}</span>
-            </label>
-            {ae.enabled && (
-              <>
-                <span className="field-label">Lead sources (the leads table's source value)</span>
-                <TagInput value={ae.sources} onChange={(v) => setAE({ sources: v })} placeholder="Type a source and press Enter" />
-                <NumberInput value={ae.batch_size} min={1} max={500} suffix="leads per run" onChange={(v) => setAE({ batch_size: v })} />
-              </>
-            )}
+          <Toggle label="Pause a campaign automatically" checked={dl.auto_pause === true} onChange={(v) => setDL({ auto_pause: v })} />
+        </Row>
+        <Row label="Bounce limit" error={errors.dl_bounce}
+          description="Hard bounces, addresses that do not exist and blocked emails, as a share of emails sent. 2–5% is the usual ceiling."
+          warning={dl.max_bounce_rate > 0.08 ? 'Above 8% most providers start filtering your mail.' : null}>
+          <NumberInput value={pctIn(dl.max_bounce_rate)} min={0.1} max={100} width={90} suffix="% of sent" onChange={(v) => setDL({ max_bounce_rate: pctOut(v) })} />
+        </Row>
+        <Row label="Spam limit" error={errors.dl_spam}
+          description="Spam complaints as a share of emails sent. Gmail requires under 0.3%; aim for under 0.1%."
+          warning={dl.max_spam_rate > 0.003 ? 'Above 0.3% Gmail may reject your mail.' : null}>
+          <NumberInput value={pctIn(dl.max_spam_rate)} min={0.1} max={100} width={90} suffix="% of sent" onChange={(v) => setDL({ max_spam_rate: pctOut(v) })} />
+        </Row>
+        <Row label="Judged over" error={errors.dl_window || errors.dl_min}
+          description="Recent emails only, and only once enough were sent to judge fairly. Fewer than that shows a warning but never pauses.">
+          <div className="hours">
+            <NumberInput value={dl.window_days} min={1} max={90} width={80} suffix="days," onChange={(v) => setDL({ window_days: v })} />
+            <span className="muted">at least</span>
+            <NumberInput value={dl.min_sent} min={1} max={10000} width={90} suffix="emails sent" onChange={(v) => setDL({ min_sent: v })} />
           </div>
         </Row>
       </Section>
@@ -419,31 +405,8 @@ export default function Settings() {
         </Row>
       </Section>
 
-      <Section id="set-notify" title="Notifications">
-        <Row
-          label="Reply alerts"
-          description="Gets an email with the prospect's message for every new reply. Leave empty for no alerts. Test it from the Replies page."
-          error={errors.reply_alert_email}
-        >
-          <input
-            type="email"
-            value={draft.reply_alert_email || ''}
-            onChange={(e) => set('reply_alert_email')(e.target.value)}
-            placeholder="you@company.com"
-          />
-        </Row>
-      </Section>
-
-      {advancedKeys.length > 0 && (
-        <details className="card advanced">
-          <summary>Advanced ({advancedKeys.length})</summary>
-          <div className="set-rows">
-            {advancedKeys.map((k) => (
-              <AdvancedEditor key={k} settingKey={k} value={draft[k]} description={descriptions[k]} onChange={set(k)} />
-            ))}
-          </div>
-        </details>
-      )}
+      <section id="set-notify" className="set-anchor"><AlertSettings /></section>
+      <section id="set-block" className="set-anchor"><BlockAddress /></section>
 
       {(dirtyKeys.length > 0 || saveError || savedAt) && (
         <div className={`save-bar ${dirtyKeys.length ? 'is-dirty' : ''}`} role="status">

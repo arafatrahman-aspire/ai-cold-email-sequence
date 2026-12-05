@@ -137,7 +137,7 @@ def test_settings_merge_keeps_nested_defaults():
     cfg = options.merge({"test_mode": {"enabled": True}, "branding": {"pricing_url": "https://x/p"},
                          "unknown": 1})
     assert cfg["test_mode"] == {"enabled": True, "minutes_per_day": 1, "allow_list": []}
-    assert cfg["branding"]["pricing_url"] == "https://x/p" and cfg["branding"]["company_name"]
+    assert cfg["branding"]["pricing_url"] == "https://x/p" and "logo_url" in cfg["branding"]
     assert "unknown" not in cfg
     assert options.test_minutes(cfg) == 1.0 and options.test_minutes(options.merge({})) is None
 

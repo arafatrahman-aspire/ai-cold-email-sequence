@@ -10,7 +10,7 @@ import { Badge, Card, ErrorNote, Spinner, useAction } from './ui.jsx'
 export const journeyHref = (leadId) => `#lead/${leadId}`
 export function LeadLink({ leadId, children }) {
   if (!leadId) return children
-  return <a href={journeyHref(leadId)} title="See everything that happened with this lead">{children}</a>
+  return <a className="lead-link" href={journeyHref(leadId)} title="See everything that happened with this lead">{children}</a>
 }
 
 const ANSWER_STATUS = {
@@ -119,6 +119,7 @@ const ENGAGEMENT = {
   deferred: ['warning', 'Delayed'],
   soft_bounce: ['warning', 'Soft bounce'],
   hard_bounce: ['critical', 'Bounced'],
+  invalid: ['critical', 'Address does not exist'],
   blocked: ['critical', 'Blocked'],
   spam: ['critical', 'Marked as spam'],
   unsubscribed: ['critical', 'Unsubscribed'],
@@ -126,7 +127,7 @@ const ENGAGEMENT = {
 
 function Engagement({ events }) {
   const count = (k) => events.filter((e) => e.event === k).length
-  const problems = events.filter((e) => ['hard_bounce', 'blocked', 'spam', 'unsubscribed'].includes(e.event))
+  const problems = events.filter((e) => ['hard_bounce', 'invalid', 'blocked', 'spam', 'unsubscribed'].includes(e.event))
   return (
     <Card title="Email engagement" subtitle="What Brevo saw happen to our emails. Opens and clicks appear only while tracking is on in Brevo.">
       {events.length ? (

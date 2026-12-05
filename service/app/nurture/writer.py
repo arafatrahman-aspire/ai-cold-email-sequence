@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from app import settings_store
 from app.llm.factory import get_gateway
 from app.nurture import checks
 from app.nurture.options import PERSONAS
@@ -226,7 +227,8 @@ async def write(ctx: dict[str, Any], cfg: dict[str, Any]) -> Result:
         result.log.append({"attempt": 0, "outcome": "rejected twice by a person: fallback"})
         return result
 
-    system = SYSTEM.format(company=cfg["branding"].get("company_name") or "our company",
+    company = (await settings_store.email_style()).get("company") or cfg["branding"].get("company_name")
+    system = SYSTEM.format(company=company or "our company",
                            max_words=max_words, pitch_rule=_pitch_rule(e["temperature"], step),
                            data_rule=DATA_RULE)
     feedback: list[str] = []
