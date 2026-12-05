@@ -36,7 +36,8 @@ Rules:
 - Never invent facts: no made-up customers, numbers, features or prices.
 - No subject line, no greeting block beyond "Hi <first name>," (or "Hi," if
   the name is unknown), and end with the sign-off name given, on its own line.
-- Copy any time options or links you are given exactly as written.
+- Copy any time options or links you are given exactly as written. Never
+  write a link or URL you were not given.
 - Never propose, accept or confirm a day or time, and never promise to send a
   meeting link or calendar invite, unless the task below gives you that time
   or says the meeting is booked. Without time options, ask for theirs.
@@ -78,6 +79,13 @@ INSTRUCTIONS = {
     ),
 }
 
+# Answers where one campaign resource may be linked: an interested lead often
+# asks for "more information", and an objection is best met with proof. Not in
+# confirmations, "not now" (no pitch) or referral notes.
+RESOURCE_KINDS = ("meeting_offer", "objection_reply")
+MAX_RESOURCE_LINKS = 1
+
+_URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _PLACEHOLDER = re.compile(r"\[[A-Za-z _]{2,30}\]|\{\{.*?\}\}|<[A-Za-z _]{2,30}>")
 # A clock time ("5 PM", "10:30", "9am").
 _CLOCK = re.compile(r"\b\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.)(?![a-z])|\b\d{1,2}:\d{2}\b", re.IGNORECASE)
@@ -118,6 +126,12 @@ class DraftInput:
     # A person's instructions for this one answer (Redraft): "shorter",
     # "propose Thursday instead". They steer the AI within its rules.
     guidance: Optional[str] = None
+    # From the lead's campaigns (app.campaigns): material that may be linked
+    # ({title, url, kind, summary}), proof that may be cited, and claims that
+    # must never appear. Empty for General leads.
+    resources: list[dict] = field(default_factory=list)
+    proof: list[str] = field(default_factory=list)
+    banned_claims: list[str] = field(default_factory=list)
 
 
 def reply_subject(subject: str) -> str:
@@ -175,7 +189,38 @@ def _ensure(body: str, d: DraftInput) -> Optional[str]:
     if _invents_meeting(body, d):
         log.warning("AI %s draft named a time or promised an invite it was not given", d.kind)
         return None
+    if (problem := _link_problem(body, d)):
+        log.warning("AI %s draft %s", d.kind, problem)
+        return None
+    lowered = body.lower()
+    if any(b.strip() and b.strip().lower() in lowered for b in d.banned_claims):
+        log.warning("AI %s draft used a claim a campaign bans", d.kind)
+        return None
     return body
+
+
+def _clean_url(url: str) -> str:
+    return url.rstrip(".,;:!?)]}").rstrip("/")
+
+
+def _link_problem(body: str, d: DraftInput) -> Optional[str]:
+    """Why the links in the text are not acceptable, or None. Every link must
+    be one we gave it (booking link, meeting link, a campaign resource where
+    resources are offered), with at most one resource."""
+    fixed = {_clean_url(u) for u in (d.booking_link, d.meeting_url) if u}
+    offered = ({_clean_url(r["url"]) for r in d.resources if r.get("url")}
+               if d.kind in RESOURCE_KINDS else set())
+    used = set()
+    for m in _URL.finditer(body):
+        url = _clean_url(m.group())
+        if url in fixed:
+            continue
+        if url not in offered:
+            return f"contains a link it was not given ({url[:80]})"
+        used.add(url)
+    if len(used) > MAX_RESOURCE_LINKS:
+        return f"links {len(used)} resources (at most {MAX_RESOURCE_LINKS})"
+    return None
 
 
 def _invents_meeting(body: str, d: DraftInput) -> bool:
@@ -232,6 +277,22 @@ def _prompt(d: DraftInput) -> str:
             "Never copy their names, companies, dates or times:\n"
             + "\n---\n".join(e["body"][:1200] for e in d.examples[:3])
         )
+    if d.kind in RESOURCE_KINDS and d.resources:
+        parts.append(
+            "Material from our team you may share. Link at most one, and only if it directly "
+            "helps with what they asked or raised; otherwise link none. Copy the URL exactly, "
+            "on its own line or at the end of a sentence:\n"
+            + "\n".join(
+                f"- {r['title']}" + (f" ({str(r.get('kind')).replace('_', ' ')})" if r.get("kind") else "")
+                + (f": {' '.join(str(r.get('summary') or '').split())[:400]}" if r.get("summary") else "")
+                + f" | {r['url']}"
+                for r in d.resources[:12])
+        )
+    if d.kind == "objection_reply" and d.proof:
+        parts.append("Proof you may cite, exactly as written (nothing else counts as proof):\n"
+                     + "\n".join(f"- {p}" for p in d.proof[:15]))
+    if d.banned_claims:
+        parts.append("Never say or imply any of these: " + "; ".join(d.banned_claims[:60]))
     if d.guidance:
         parts.append("Instructions from our team for this answer. Follow them, within the rules above:\n"
                      + d.guidance.strip()[:800])

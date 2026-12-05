@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api.js'
 import { enrollOutcome, formatNumber } from '../labels.js'
 import { LeadLink } from './LeadJourney.jsx'
-import { CheckList, TagInput, Toggle } from './settingsControls.jsx'
+import { CheckList, GapsEditor, TagInput, Toggle } from './settingsControls.jsx'
 import { AutoTextarea, Badge, Card, ErrorNote, Field, Spinner, useAction, confirmDialog } from './ui.jsx'
 
 const STATUS = {
@@ -12,13 +12,106 @@ const STATUS = {
   ended: ['neutral', 'Ended'],
 }
 const TIERS = ['Hot', 'Warm', 'Cold']
+const KIND_LABELS = {
+  blog: 'Blog post', guide: 'Guide', case_study: 'Case study', checklist: 'Checklist',
+  report: 'Report', webinar: 'Webinar', roi: 'ROI calculator', link: 'Link',
+}
+const kindLabel = (k) => KIND_LABELS[k] || k
 
 const blank = () => ({
   name: '',
   audience: { titles: [], industries: [], countries: [], sources: [], tiers: [] },
   playbook: { angle: '', value_points: [], proof: [], offer: '', cta: '', tone: '', banned_claims: [] },
   auto_add: false,
+  resources: [],
+  library_ids: [],
+  step_gaps: null,
 })
+const blankResource = () => ({ title: '', url: '', kind: 'blog', summary: '' })
+
+// Why a campaign-only resource cannot be saved yet, or null.
+function resourceError(r) {
+  if (!r.title.trim()) return 'Give it a title.'
+  if (!/^https?:\/\/\S+$/.test(r.url.trim())) return 'The link must start with https:// and have no spaces.'
+  return null
+}
+
+function gapsError(gaps) {
+  if (!gaps) return null
+  if (!gaps.length) return 'The sequence needs at least one email.'
+  if (!gaps.every((g) => Number.isInteger(g) && g >= 0 && g <= 90)) return 'Use whole numbers from 0 to 90.'
+  if (gaps.some((g, i) => i > 0 && g <= gaps[i - 1])) return 'Wait at least 1 business day between emails.'
+  return null
+}
+
+const describeGaps = (gaps) => gaps.map((g, i) => `email ${i + 1} on day ${g}`).join(', ')
+
+// The shared library (Email Nurture -> Content -> Resources), ticked per campaign.
+function LibraryPicker({ value, onChange }) {
+  const [lib, setLib] = useState(null)
+  const [{ error }, load] = useAction(async () => setLib((await api.nurtureResources()).resources || []))
+  useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  if (error) return <ErrorNote error={error} onRetry={load} />
+  if (!lib) return <Spinner label="Loading the shared library…" />
+  if (!lib.length) return <p className="muted">The shared library is empty. Add items in Email Nurture → Content → Resources.</p>
+  const picked = new Set(value)
+  const missing = value.filter((id) => !lib.some((r) => r.id === id))
+  return (
+    <div className="resource-library">
+      {lib.map((r) => (
+        <label key={r.id} className={`resource-pick ${picked.has(r.id) ? 'is-on' : ''}`}>
+          <input type="checkbox" checked={picked.has(r.id)}
+            onChange={(e) => onChange(e.target.checked ? [...value, r.id] : value.filter((v) => v !== r.id))} />
+          <span>
+            <strong>{r.title}</strong> <span className="muted">· {kindLabel(r.kind)}</span>
+            {r.description && <span className="muted resource-summary">{r.description}</span>}
+          </span>
+        </label>
+      ))}
+      {missing.length > 0 && (
+        <p className="muted">{missing.length} picked item{missing.length === 1 ? ' was' : 's were'} removed from the library and {missing.length === 1 ? 'is' : 'are'} ignored.</p>
+      )}
+    </div>
+  )
+}
+
+function ResourcesEditor({ value, onChange, kinds }) {
+  const set = (i, patch) => onChange(value.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+  return (
+    <div className="stack">
+      {value.map((r, i) => {
+        const err = (r.title || r.url) ? resourceError(r) : null
+        return (
+          <div key={r.id || i} className="resource-row">
+            <div className="resource-fields">
+              <Field label="Title"><input value={r.title} maxLength={300} onChange={(e) => set(i, { title: e.target.value })}
+                placeholder="e.g. What the Bangladesh Bank ICT guideline asks for" /></Field>
+              <Field label="Link"><input value={r.url} maxLength={1000} onChange={(e) => set(i, { url: e.target.value })}
+                placeholder="https://…" inputMode="url" /></Field>
+              <Field label="Type">
+                <select value={r.kind} onChange={(e) => set(i, { kind: e.target.value })}>
+                  {kinds.map((k) => <option key={k} value={k}>{kindLabel(k)}</option>)}
+                </select>
+              </Field>
+            </div>
+            <Field label="What it says" hint="The facts the AI may use from it. Leave empty if it should only be linked.">
+              <AutoTextarea minRows={2} maxLength={1000} value={r.summary} onChange={(e) => set(i, { summary: e.target.value })}
+                placeholder="e.g. Three Dhaka banks passed their ICT audit after quarterly phishing tests." />
+            </Field>
+            {err && <p className="field-error">{err}</p>}
+            <div className="form-actions">
+              <button type="button" className="btn btn-ghost btn-sm btn-remove" onClick={() => onChange(value.filter((_, j) => j !== i))}>
+                Remove
+              </button>
+            </div>
+          </div>
+        )
+      })}
+      <button type="button" className="btn btn-ghost btn-sm add-btn" disabled={value.length >= 20}
+        onClick={() => onChange([...value, blankResource()])}>+ Add a resource</button>
+    </div>
+  )
+}
 
 // Lists edited as one item per line.
 const toLines = (list) => (list || []).join('\n')
@@ -51,17 +144,25 @@ function Results({ r }) {
   )
 }
 
-function Editor({ campaign, onSaved, onCancel }) {
+function Editor({ campaign, defaults, onSaved, onCancel }) {
   const [d, setD] = useState(() => (campaign ? {
     name: campaign.name,
     audience: { ...blank().audience, ...campaign.audience },
     playbook: { ...blank().playbook, ...campaign.playbook },
     auto_add: campaign.auto_add,
+    resources: (campaign.resources || []).map((r) => ({ ...blankResource(), ...r })),
+    library_ids: campaign.library_ids || [],
+    step_gaps: campaign.step_gaps?.length ? campaign.step_gaps : null,
   } : blank()))
   const setA = (k, v) => setD((x) => ({ ...x, audience: { ...x.audience, [k]: v } }))
   const setP = (k, v) => setD((x) => ({ ...x, playbook: { ...x.playbook, [k]: v } }))
+  const defaultGaps = defaults.step_gaps
+  const ownGaps = d.step_gaps !== null
+  const resources = d.resources.filter((r) => r.title.trim() || r.url.trim())
+  const problem = resources.map(resourceError).find(Boolean) || gapsError(d.step_gaps)
   const [{ busy, error }, save] = useAction(async () => {
-    const saved = campaign ? await api.saveCampaign(campaign.id, d) : await api.createCampaign(d)
+    const body = { ...d, resources: resources.map((r) => ({ ...r, title: r.title.trim(), url: r.url.trim(), summary: r.summary.trim() })) }
+    const saved = campaign ? await api.saveCampaign(campaign.id, body) : await api.createCampaign(body)
     onSaved(saved)
     return saved
   })
@@ -106,11 +207,41 @@ function Editor({ campaign, onSaved, onCancel }) {
           <AutoTextarea minRows={2} value={toLines(p.banned_claims)} onChange={(e) => setP('banned_claims', fromLines(e.target.value))}
             placeholder={'guaranteed compliance\n100% secure'} />
         </Field>
+
+        <h3>Resources</h3>
+        <p className="muted">
+          Blog posts, guides, case studies and links for this campaign. Cold emails use what they say but never
+          include links, so they still land in the Primary inbox. Reply answers may link one when it helps
+          (an interested lead, or an objection).
+        </p>
+        <Group label="From the shared library" hint="The resource library in Email Nurture → Content. Tick what fits this campaign.">
+          <LibraryPicker value={d.library_ids} onChange={(v) => setD((x) => ({ ...x, library_ids: v }))} />
+        </Group>
+        <Group label="This campaign only">
+          <ResourcesEditor value={d.resources} kinds={defaults.kinds} onChange={(v) => setD((x) => ({ ...x, resources: v }))} />
+        </Group>
+
+        <h3>Send days</h3>
+        <div className="campaign-toggle">
+          <Toggle label="Use the default send days" checked={!ownGaps}
+            onChange={(v) => setD((x) => ({ ...x, step_gaps: v ? null : [...defaultGaps] }))} />
+          <span>
+            Use the default send days from Settings
+            {defaultGaps?.length ? ` (${describeGaps(defaultGaps)})` : ''}
+          </span>
+        </div>
+        {ownGaps && (
+          <>
+            <p className="muted">Business days after the lead is added, in the lead's own working week. Applies to sequences written from now on; emails already scheduled keep their dates.</p>
+            <GapsEditor value={d.step_gaps} onChange={(v) => setD((x) => ({ ...x, step_gaps: v }))} />
+          </>
+        )}
       </div>
+      {problem && <p className="field-error">{problem}</p>}
       <ErrorNote error={error} />
       <div className="form-actions">
         <button className="btn btn-ghost" onClick={onCancel}>Cancel</button>
-        <button className="btn btn-primary" disabled={busy || !d.name.trim()} onClick={() => save()}>
+        <button className="btn btn-primary" disabled={busy || !d.name.trim() || !!problem} onClick={() => save()}>
           {busy ? <Spinner /> : null} {campaign ? 'Save changes' : 'Create campaign'}
         </button>
       </div>
@@ -154,10 +285,10 @@ function Audience({ campaign, onChanged }) {
   useEffect(() => { load() }, [campaign.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const [{ busy: adding, error: addError }, add] = useAction(async (all) => {
     const n = all ? data.total : picked.size
-    if (!(await confirmDialog(`Add ${n} lead${n === 1 ? '' : 's'} to “${campaign.name}”?\n\nTheir emails are written within 5 minutes${campaign.status === 'active' ? ' and sent on schedule.' : ', and wait until you start the campaign.'}`))) return null
+    if (!(await confirmDialog(`Add ${n} lead${n === 1 ? '' : 's'} to “${campaign.name}”?\n\nNew leads' emails are written within 5 minutes${campaign.status === 'active' ? ' and sent on schedule.' : ', and wait until you start the campaign.'} Leads already in a sequence join too: their emails already written stay as they are, and their replies use this campaign's material.`))) return null
     const r = await api.enrollCampaign(campaign.id, all ? { all_matching: true } : { lead_ids: [...picked] })
-    const refused = r.results.filter((x) => x.outcome !== 'enrolled')
-    setNotice({ added: r.enrolled, refused })
+    const refused = r.results.filter((x) => !['enrolled', 'added_to_campaign'].includes(x.outcome))
+    setNotice({ added: r.enrolled + (r.joined || 0), refused })
     setPicked(new Set())
     await load()
     onChanged()
@@ -178,7 +309,7 @@ function Audience({ campaign, onChanged }) {
       )}
       <ErrorNote error={addError} />
       <div className="reply-actions">
-        <span className="muted">{formatNumber(data.total)} matching lead{data.total === 1 ? '' : 's'} not in any cold sequence yet</span>
+        <span className="muted">{formatNumber(data.total)} matching lead{data.total === 1 ? '' : 's'} not in this campaign yet</span>
         <div className="draft-buttons">
           <button className="btn btn-sm" disabled={adding || !picked.size} onClick={() => add(false)}>Add {picked.size || ''} selected</button>
           <button className="btn btn-primary btn-sm" disabled={adding || !data.total} onClick={() => add(true)}>
@@ -194,7 +325,16 @@ function Audience({ campaign, onChanged }) {
               {data.leads.map((l) => (
                 <tr key={l.id} className={picked.has(l.id) ? 'is-selected' : undefined}>
                   <td className="col-check"><input type="checkbox" checked={picked.has(l.id)} onChange={() => toggle(l.id)} aria-label={`Select ${l.email}`} /></td>
-                  <td><strong><LeadLink leadId={l.id}>{[l.first_name, l.last_name].filter(Boolean).join(' ') || l.email}</LeadLink></strong><div className="muted">{l.email}</div></td>
+                  <td>
+                    <strong><LeadLink leadId={l.id}>{[l.first_name, l.last_name].filter(Boolean).join(' ') || l.email}</LeadLink></strong>
+                    <div className="muted">{l.email}</div>
+                    {l.in_sequence && (
+                      <div className="muted">
+                        <Badge tone="neutral">In a sequence</Badge>{' '}
+                        {l.campaigns?.length ? `in ${l.campaigns.join(', ')}` : 'in General'}
+                      </div>
+                    )}
+                  </td>
                   <td>{l.job_title || <span className="muted">—</span>}<div className="muted">{l.company || ''}</div></td>
                   <td>{[l.industry, l.country].filter(Boolean).join(' · ') || <span className="muted">—</span>}</td>
                   <td>{l.source || '—'}<div className="muted">{l.tier || ''}</div></td>
@@ -215,9 +355,9 @@ function CampaignCard({ c, onEdit, onChanged }) {
   const [{ busy, error }, act] = useAction(async (action) => {
     const words = {
       start: `Start “${c.name}”? Its leads' emails go out on schedule from now on.`,
-      pause: `Pause “${c.name}”? Nothing more is sent until you resume; replies are still handled.`,
+      pause: `Pause “${c.name}”? Nothing more is sent until you resume (except to leads also in another running campaign); replies are still handled.`,
       resume: `Resume “${c.name}”?`,
-      end: `End “${c.name}” for good? Emails not sent yet are cancelled for its leads. Sent emails and replies stay.`,
+      end: `End “${c.name}” for good? Emails not sent yet are cancelled for its leads, unless a lead is also in another open campaign. Sent emails and replies stay.`,
     }[action]
     if (!(await confirmDialog(words))) return null
     const r = await api.campaignAction(c.id, action)
@@ -231,6 +371,12 @@ function CampaignCard({ c, onEdit, onChanged }) {
         <div className="reply-who">
           <strong>{c.name}</strong>
           <span className="muted">{c.playbook?.angle || 'No angle set: the AI uses each persona’s usual angle.'}</span>
+          <span className="muted">
+            {(() => {
+              const n = (c.resources?.length || 0) + (c.library_ids?.length || 0)
+              return `${n ? `${n} resource${n === 1 ? '' : 's'}` : 'No resources'} · ${c.step_gaps?.length ? `own send days (${c.step_gaps.join(', ')})` : 'default send days'}`
+            })()}
+          </span>
         </div>
         <div className="reply-meta">
           <Badge tone={tone}>{label}</Badge>
@@ -277,8 +423,9 @@ export default function Campaigns() {
         <div>
           <h1>Campaigns</h1>
           <p className="muted">
-            Each campaign has its own audience, angle and results. Add leads, preview what the AI writes, then start it.
-            Leads added before you start are written but not sent.
+            Each campaign has its own audience, angle, resources, send days and results. Add leads, preview what the
+            AI writes, then start it. Leads added before you start are written but not sent. A lead can be in several
+            campaigns: their material is combined, and its emails go out while any of them runs.
           </p>
         </div>
         <div className="toolbar-actions">
@@ -293,6 +440,7 @@ export default function Campaigns() {
 
       {editing && (
         <Editor campaign={editing === 'new' ? null : editing} onCancel={() => setEditing(null)}
+          defaults={{ step_gaps: data?.default_step_gaps || [0, 3, 7, 12], kinds: data?.resource_kinds || Object.keys(KIND_LABELS) }}
           onSaved={() => { setEditing(null); load() }} />
       )}
 

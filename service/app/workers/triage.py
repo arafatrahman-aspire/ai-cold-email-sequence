@@ -17,6 +17,7 @@ import logging
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, Optional
 
+from app import campaigns
 from app import repository as repo
 from app import settings_store
 from app.calendar.base import Attendee, CalendarError, Slot
@@ -345,6 +346,12 @@ async def process_event(event: dict, cfg: dict, inboxes: dict[str, Inbox],
             if inbox is None:
                 raise RuntimeError("the inbox that received this reply is not active")
             sign_off = (inbox.display_name or "").split()[0] if inbox.display_name else ""
+            # The lead's campaigns: material the answer may link, proof, bans.
+            try:
+                camp = await campaigns.for_lead(lead_id)
+            except Exception:
+                log.exception("campaign context for lead %s unavailable; answering without it", lead_id)
+                camp = campaigns.CampaignContext()
             subject, body, source = await write_draft(DraftInput(
                 kind=draft_kind,
                 first_name=lead.get("first_name"),
@@ -362,6 +369,9 @@ async def process_event(event: dict, cfg: dict, inboxes: dict[str, Inbox],
                 guidance=_guidance.pop(event_id, None),
                 examples=await repo.draft_examples(draft_kind),
                 snippets=await settings_store.triage_snippets(),
+                resources=camp.resources,
+                proof=list(camp.playbook.get("proof") or []),
+                banned_claims=list(camp.playbook.get("banned_claims") or []),
             ))
             auto = (not needs_human and draft_kind in cfg["auto_send_kinds"])
             refs = [r for r in (event.get("in_reply_to"), event.get("message_id")) if r]

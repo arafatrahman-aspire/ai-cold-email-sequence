@@ -209,7 +209,12 @@ export default function LeadJourney({ leadId }) {
           <div className="stat">
             <span className="stat-label">Cold sequence</span>
             {cold ? <Badge tone={coldTone}>{coldLabel}</Badge> : <span className="muted">Not enrolled</span>}
-            {cold && <span className="stat-note">Campaign: {data.campaign?.name || 'General'}</span>}
+            {cold && (
+              <span className="stat-note">
+                {data.campaigns?.length > 1 ? 'Campaigns' : 'Campaign'}:{' '}
+                {data.campaigns?.length ? data.campaigns.map((c) => c.name).join(', ') : (data.campaign?.name || 'General')}
+              </span>
+            )}
             {cold?.snoozed_until && <span className="stat-note">Back on {shortDateTime(cold.snoozed_until)}</span>}
           </div>
           <div className="stat">

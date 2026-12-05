@@ -875,7 +875,7 @@ async def test_campaigns(database, monkeypatch):
     l5 = str(await pg.fetchval("select id from public.leads where lead_id='L-5'"))
     assert (await repo.campaign_for_lead(l1))["name"] == "Q4 healthcare"
     assert await repo.campaign_for_lead(l5) is None
-    assert (await repo.campaign_enroll(cid, "L-1", CONTACTABLE, True))[0] == "already_enrolled"
+    assert (await repo.campaign_enroll(cid, "L-1", CONTACTABLE, True))[0] == "already_in_campaign"
     assert (await repo.campaign_audience(c["audience"], CONTACTABLE))[1] == 0
 
     # A campaign not started holds its emails (not even claimed, so they never
@@ -930,3 +930,60 @@ async def test_campaigns(database, monkeypatch):
     # Names are unique (case-insensitive).
     with pytest.raises(Exception):
         await repo.campaign_save(None, "q4 HEALTHCARE", {}, {}, False, "me@x")
+
+
+async def test_several_campaigns_per_lead(database, monkeypatch):
+    """0021: resources and own send days are saved; a lead already in a
+    sequence joins a second campaign; holding and ending follow every one of
+    the lead's campaigns."""
+    from app import campaigns, repository as repo, settings_store
+    from app.config import get_settings
+    from app.workers import sender
+
+    pg = database
+    await _seed(pg)
+    res = [{"id": "r1", "title": "BB guideline explainer", "url": "https://x.example/bb",
+            "kind": "blog", "summary": "What it asks for."}]
+    a = await repo.campaign_save(None, "Banks BD", {"countries": ["Bangladesh"]}, {"angle": "BB guideline"},
+                                 False, "me@x", resources=res, library_ids=["lib1"], step_gaps=[0, 2, 5])
+    b = await repo.campaign_save(None, "Q4 push", {}, {"offer": "baseline test"}, False, "me@x")
+    ca = await repo.campaign_get(a)
+    assert (ca["resources"][0]["url"], ca["library_ids"], ca["step_gaps"]) == ("https://x.example/bb", ["lib1"], [0, 2, 5])
+    assert (await repo.campaign_get(b))["step_gaps"] is None
+
+    assert (await repo.campaign_enroll(a, "L-7", CONTACTABLE, True))[0] == "enrolled"
+    l7 = str(await pg.fetchval("select id from public.leads where lead_id='L-7'"))
+    # In a sequence already: listed for the other campaign, and joins it.
+    leads, _ = await repo.campaign_audience({}, CONTACTABLE, 50, 0, campaign_id=b, include_enrolled=True)
+    row = next(l for l in leads if l["lead_ref"] == "L-7")
+    assert (row["in_sequence"], row["campaigns"]) == (True, ["Banks BD"])
+    # Not listed again for the campaign it is already in.
+    in_a, _ = await repo.campaign_audience({}, CONTACTABLE, 50, 0, campaign_id=a, include_enrolled=True)
+    assert all(l["lead_ref"] != "L-7" for l in in_a)
+    assert (await repo.campaign_enroll(b, "L-7", CONTACTABLE, True))[0] == "added_to_campaign"
+    assert [c["name"] for c in await repo.campaigns_for_lead(l7)] == ["Banks BD", "Q4 push"]
+    ctx = await campaigns.for_lead(l7)
+    assert (ctx.playbook["angle"], ctx.playbook["offer"], ctx.step_gaps) == ("BB guideline", "baseline test", [0, 2, 5])
+    assert ctx.status == "held"
+
+    # Held while neither runs; sends once either one runs.
+    monkeypatch.setattr(get_settings(), "dry_run", True)
+    monkeypatch.setattr(settings_store, "_cache", {}, raising=False)
+    now = datetime.now(timezone.utc)
+    await repo.store_sequence(l7, "it", "keyword", "g", "m",
+                              [{"step_number": 1, "subject": "s1", "body": "b1"},
+                               {"step_number": 2, "subject": "s2", "body": "b2"}],
+                              [now - timedelta(minutes=5), now + timedelta(days=3)])
+    assert await repo.claim_due_steps(10) == []
+    assert await repo.campaign_set_status(b, "active") == 0
+    assert (await sender.send_now())["sent"] == 1
+
+    # Ending one campaign leaves the sequence to the other; ending the last stops it.
+    await repo.campaign_set_status(a, "active")
+    assert await repo.campaign_set_status(a, "ended") == 0
+    assert await pg.fetchval("select status from cold_email.enrollments where lead_id=$1::uuid", l7) != "stopped"
+    assert await repo.campaign_set_status(b, "ended") == 1
+    assert await pg.fetchval("select status from cold_email.enrollments where lead_id=$1::uuid", l7) == "stopped"
+    # A stopped lead cannot join another campaign.
+    c = await repo.campaign_save(None, "Later", {}, {}, False, "me@x")
+    assert (await repo.campaign_enroll(c, "L-7", CONTACTABLE, True))[0] == "not_active (stopped)"

@@ -53,12 +53,18 @@ export function enrollOutcome(outcome) {
   if (outcome === 'enrolled') return ['good', 'Enrolled']
   if (outcome === 'already_enrolled') return ['neutral', 'Already enrolled']
   if (outcome === 'campaign_not_open') return ['warning', 'Campaign has ended']
+  if (outcome === 'added_to_campaign') return ['good', 'Joined the campaign (already in a sequence)']
+  if (outcome === 'already_in_campaign') return ['neutral', 'Already in this campaign']
   if (outcome === 'not_found') return ['critical', 'Lead not found']
   if (outcome === 'no_email') return ['warning', 'No email address']
   if (outcome === 'suppressed') return ['warning', 'On suppression list']
   if (outcome === 'in_email_nurture') return ['warning', 'In another email journey']
   if (outcome === 'email_already_enrolled') return ['neutral', 'Same email already enrolled']
   if (outcome === 'in_nurture') return ['neutral', 'In Email Nurture (one sequence at a time)']
+  if (outcome?.startsWith('not_active')) {
+    const status = outcome.match(/\((.*)\)/)?.[1]
+    return ['warning', `Sequence over${status ? ` (${status})` : ''}`]
+  }
   if (outcome?.startsWith('not_contactable')) {
     const status = outcome.match(/\((.*)\)/)?.[1]
     return ['warning', `Not contactable${status ? ` (${status})` : ''}`]

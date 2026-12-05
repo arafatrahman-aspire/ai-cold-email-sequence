@@ -44,6 +44,10 @@ def layout_problem(n: int, body: str) -> str | None:
     return None
 
 
+# Cold emails carry no links: they look like a personal note and land in the
+# Primary inbox. Campaign resources are linked in reply answers instead.
+_LINK = re.compile(r"https?://|\bwww\.[a-z0-9-]+\.[a-z]", re.IGNORECASE)
+
 _BANNED_SUBJECT_WORDS = {
     "free", "guarantee", "guaranteed", "urgent", "act now", "limited time",
     "!!!", "$$$", "risk-free", "winner",
@@ -104,6 +108,9 @@ async def validate_node(state: SequenceState) -> SequenceState:
 
         elif (problem := layout_problem(int(n or 0), body)):
             errors.append(problem)
+
+        if _LINK.search(f"{subject}\n{body}"):
+            errors.append(f"email {n}: contains a link; cold emails carry no links or URLs")
 
         said = [b for b in banned if b in f"{subject}\n{body}".lower()]
         if said:

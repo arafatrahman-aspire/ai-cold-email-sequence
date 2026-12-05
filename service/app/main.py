@@ -15,13 +15,13 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
-from app import db, regions, repository as repo, settings_store
+from app import campaigns, db, regions, repository as repo, settings_store
 from app.auth import SessionAuth, is_admin, read_auth_config
 from app.config import get_settings
 from app.graph.build import generate_sequence
@@ -539,11 +539,72 @@ class Playbook(BaseModel):
         return [s.strip()[:300] for s in v if s and s.strip()]
 
 
+CAMPAIGN_RESOURCE_KINDS = ("blog", "guide", "case_study", "checklist", "report", "webinar", "roi", "link")
+
+
+class CampaignResource(BaseModel):
+    """Campaign-only material. Cold emails use its facts; reply answers may link it."""
+    id: Optional[str] = Field(default=None, max_length=64)
+    title: str = Field(min_length=1, max_length=300)
+    url: str = Field(min_length=8, max_length=1000)
+    kind: str = "link"
+    summary: str = Field(default="", max_length=1000)
+
+    @field_validator("title", "summary")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        return v.strip()
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str) -> str:
+        v = v.strip()
+        if not v.startswith(("https://", "http://")) or any(c.isspace() for c in v):
+            raise ValueError("the link must start with https:// and contain no spaces")
+        return v
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v: str) -> str:
+        if v not in CAMPAIGN_RESOURCE_KINDS:
+            raise ValueError(f"kind must be one of: {', '.join(CAMPAIGN_RESOURCE_KINDS)}")
+        return v
+
+
 class CampaignBody(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     audience: Audience = Field(default_factory=Audience)
     playbook: Playbook = Field(default_factory=Playbook)
     auto_add: bool = False
+    resources: list[CampaignResource] = Field(default_factory=list, max_length=20)
+    # Picked items of the shared library (Email Nurture -> Content -> Resources).
+    library_ids: list[str] = Field(default_factory=list, max_length=30)
+    # The campaign's own send days (business days after enrollment, one per
+    # email); None or empty = the default from Settings.
+    step_gaps: Optional[list[int]] = Field(default=None, max_length=10)
+
+    @field_validator("library_ids")
+    @classmethod
+    def _ids(cls, v: list[str]) -> list[str]:
+        return list(dict.fromkeys(s.strip()[:64] for s in v if s and s.strip()))
+
+    @field_validator("step_gaps")
+    @classmethod
+    def _gaps(cls, v: Optional[list[int]]) -> Optional[list[int]]:
+        if not v:
+            return None
+        if any(g < 0 or g > 90 for g in v):
+            raise ValueError("send days must be whole numbers from 0 to 90")
+        if any(b <= a for a, b in zip(v, v[1:])):
+            raise ValueError("wait at least 1 business day between emails (each day after the one before)")
+        return v
+
+    def save_args(self) -> dict:
+        return {
+            "resources": [{**r.model_dump(), "id": r.id or uuid4().hex} for r in self.resources],
+            "library_ids": self.library_ids,
+            "step_gaps": self.step_gaps,
+        }
 
 
 class CampaignEnroll(BaseModel):
@@ -565,7 +626,7 @@ async def _campaign(campaign_id: UUID) -> dict:
 @app.get("/campaigns", dependencies=[Depends(require_user)])
 async def list_campaigns() -> dict:
     """Every campaign with its results, and General (leads in no campaign)."""
-    campaigns, results = await asyncio.gather(repo.campaign_list(), repo.campaign_results())
+    rows, results = await asyncio.gather(repo.campaign_list(), repo.campaign_results())
     by_id = {str(r["campaign_id"]) if r["campaign_id"] else None: r for r in results}
     empty = {"leads": 0, "in_sequence": 0, "emails_sent": 0, "replied": 0, "interested": 0,
              "meetings": 0, "bounced": 0, "unsubscribed": 0}
@@ -574,15 +635,18 @@ async def list_campaigns() -> dict:
         r = by_id.get(key) or {}
         return {k: int(r.get(k) or 0) for k in empty}
 
-    return {"campaigns": [{**c, "results": numbers(str(c["id"]))} for c in campaigns],
-            "general": {"results": numbers(None)}}
+    return {"campaigns": [{**c, "results": numbers(str(c["id"]))} for c in rows],
+            "general": {"results": numbers(None)},
+            "default_step_gaps": await settings_store.step_gaps(),
+            "resource_kinds": list(CAMPAIGN_RESOURCE_KINDS)}
 
 
 @app.post("/campaigns")
 async def create_campaign(body: CampaignBody, user: dict = Depends(require_user)) -> dict:
     try:
         cid = await repo.campaign_save(None, body.name.strip(), body.audience.model_dump(),
-                                       body.playbook.model_dump(), body.auto_add, user.get("email") or "someone")
+                                       body.playbook.model_dump(), body.auto_add, user.get("email") or "someone",
+                                       **body.save_args())
     except db.DatabaseError as exc:
         if "campaigns_name_idx" in str(exc) or "duplicate" in str(exc):
             raise HTTPException(status_code=409, detail="a campaign with this name already exists")
@@ -595,7 +659,8 @@ async def update_campaign(campaign_id: UUID, body: CampaignBody, user: dict = De
     await _campaign(campaign_id)
     try:
         cid = await repo.campaign_save(str(campaign_id), body.name.strip(), body.audience.model_dump(),
-                                       body.playbook.model_dump(), body.auto_add, user.get("email") or "someone")
+                                       body.playbook.model_dump(), body.auto_add, user.get("email") or "someone",
+                                       **body.save_args())
     except db.DatabaseError as exc:
         if "campaigns_name_idx" in str(exc) or "duplicate" in str(exc):
             raise HTTPException(status_code=409, detail="a campaign with this name already exists")
@@ -607,10 +672,12 @@ async def update_campaign(campaign_id: UUID, body: CampaignBody, user: dict = De
 
 @app.get("/campaigns/{campaign_id}/audience", dependencies=[Depends(require_user)])
 async def campaign_audience(campaign_id: UUID, limit: int = 50, offset: int = 0) -> dict:
-    """Shared leads that match the campaign and are in no cold sequence yet."""
+    """Shared leads that match the campaign and are not in it yet: new leads,
+    and leads already in a cold sequence (in_sequence), which join it too."""
     c = await _campaign(campaign_id)
     leads, total = await repo.campaign_audience(
-        c.get("audience") or {}, await settings_store.contactable_statuses(), max(1, min(limit, 200)), max(0, offset))
+        c.get("audience") or {}, await settings_store.contactable_statuses(), max(1, min(limit, 200)), max(0, offset),
+        campaign_id=str(campaign_id), include_enrolled=True)
     return {"leads": leads, "total": total}
 
 
@@ -623,13 +690,16 @@ async def campaign_enroll(campaign_id: UUID, body: CampaignEnroll) -> dict:
     skip_nurture = bool(await settings_store.get("skip_if_in_email_nurture"))
     ids = [str(i) for i in body.lead_ids]
     if body.all_matching:
-        leads, _ = await repo.campaign_audience(c.get("audience") or {}, contactable, 500)
+        leads, _ = await repo.campaign_audience(c.get("audience") or {}, contactable, 500,
+                                                campaign_id=str(campaign_id), include_enrolled=True)
         ids = [str(lead["id"]) for lead in leads]
     results = []
     for ref in ids:
         outcome, lead_uuid = await repo.campaign_enroll(str(campaign_id), ref, contactable, skip_nurture)
         results.append({"lead_id": lead_uuid or ref, "outcome": outcome})
-    return {"enrolled": sum(r["outcome"] == "enrolled" for r in results), "results": results}
+    return {"enrolled": sum(r["outcome"] == "enrolled" for r in results),
+            "joined": sum(r["outcome"] == "added_to_campaign" for r in results),
+            "results": results}
 
 
 class CampaignPreview(BaseModel):
@@ -648,12 +718,15 @@ async def campaign_preview(campaign_id: UUID, body: CampaignPreview | None = Non
             raise HTTPException(status_code=404, detail="this lead is not in the cold sequence")
     else:
         # The first lead of the audience: not enrolled yet, so its shared details.
-        leads, _ = await repo.campaign_audience(c.get("audience") or {}, await settings_store.contactable_statuses(), 1)
+        leads, _ = await repo.campaign_audience(c.get("audience") or {}, await settings_store.contactable_statuses(), 1,
+                                                campaign_id=str(campaign_id), include_enrolled=True)
         if not leads:
             raise HTTPException(status_code=409, detail="no lead matches this audience to preview with")
         lead = leads[0]
-    lead = {**lead, "id": "preview", "playbook": c.get("playbook") or {}}
-    result = await generate_sequence(lead, step_count=len(await settings_store.step_gaps()))
+    ctx = await campaigns.for_campaign(c)
+    lead = {**lead, "id": "preview", "playbook": ctx.playbook, "resources": ctx.resources}
+    gaps = ctx.step_gaps or await settings_store.step_gaps()
+    result = await generate_sequence(lead, step_count=len(gaps))
     return {
         "lead": {k: lead.get(k) for k in ("first_name", "last_name", "email", "job_title", "company")},
         "persona": result.get("persona"),
@@ -684,7 +757,9 @@ async def lead_journey(lead_id: UUID) -> dict:
     journey = await repo.lead_journey(str(lead_id))
     if not journey.get("lead") and not journey.get("items"):
         raise HTTPException(status_code=404, detail="no such lead")
-    journey["campaign"] = await repo.campaign_for_lead(str(lead_id))
+    lead_campaigns = await repo.campaigns_for_lead(str(lead_id))
+    journey["campaigns"] = [{k: c.get(k) for k in ("id", "name", "status")} for c in lead_campaigns]
+    journey["campaign"] = journey["campaigns"][0] if lead_campaigns else None
     # What Brevo saw: delivered, opened, clicked, bounced (newest first).
     journey["engagement"] = await repo.lead_engagement(str(lead_id))
     return journey

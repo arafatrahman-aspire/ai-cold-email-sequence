@@ -110,6 +110,27 @@ def playbook_section(playbook: dict | None) -> str:
             "above; it never overrides them:\n" + "\n\n".join(parts) + "\n")
 
 
+def resources_section(resources: list[dict] | None) -> str:
+    """The campaign's material (guides, case studies, blog posts) as background
+    for cold emails. Cold emails carry no links (they land in Primary that
+    way), so only the facts and ideas are used; replies may link them."""
+    rows = [r for r in (resources or []) if str(r.get("title") or "").strip()]
+    if not rows:
+        return ""
+    lines = []
+    for r in rows:
+        kind = str(r.get("kind") or "").replace("_", " ").strip()
+        summary = " ".join(str(r.get("summary") or "").split())[:600]
+        lines.append(f"- {r['title'].strip()}" + (f" ({kind})" if kind else "")
+                     + (f": {summary}" if summary else ""))
+    return ("Campaign material from our marketing team: background for what to say. "
+            "You may use the ideas and the facts stated here about our product and "
+            "results, as written; they never count as facts about the prospect. Never "
+            "include a link or URL and do not say you are attaching or linking anything; "
+            "you may offer to send a relevant piece if they are interested:\n"
+            + "\n".join(lines) + "\n")
+
+
 def build_user_prompt(
     persona: str,
     lead: dict,
@@ -139,6 +160,7 @@ How to approach this reader:
 
 {SEQUENCE_SHAPE.format(step_count=step_count)}
 {playbook_section(lead.get("playbook"))}
+{resources_section(lead.get("resources"))}
 Address the reader by first name in email 1 only. Use "{company}" naturally at
 most once per email. Everything you know about this prospect is listed above —
 do not assert anything beyond it.

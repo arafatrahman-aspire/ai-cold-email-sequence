@@ -112,6 +112,19 @@ async def campaign_for_lead(lead_id: str) -> Optional[dict[str, Any]]:
         return None
 
 
+async def campaigns_for_lead(lead_id: str) -> list[dict[str, Any]]:
+    """All of the lead's campaigns, first joined first; [] for General.
+    Before 0021 a lead has at most one (0017's campaign_for_lead)."""
+    try:
+        rows = await db.rpc("campaigns_for_lead", p_lead_id=lead_id)
+        return [r for r in (rows or []) if isinstance(r, dict)]
+    except db.DatabaseError as exc:
+        if not _not_installed(exc):
+            raise
+    one = await campaign_for_lead(lead_id)
+    return [one] if one else []
+
+
 async def campaign_list() -> list[dict[str, Any]]:
     return await db.rows("campaign_list")
 
@@ -121,9 +134,14 @@ async def campaign_get(campaign_id: str) -> Optional[dict[str, Any]]:
 
 
 async def campaign_save(campaign_id: Optional[str], name: str, audience: dict, playbook: dict,
-                        auto_add: bool, user: str) -> Optional[str]:
+                        auto_add: bool, user: str, resources: Optional[list] = None,
+                        library_ids: Optional[list] = None,
+                        step_gaps: Optional[list[int]] = None) -> Optional[str]:
+    """Resources, library picks and own send days need 0021."""
     result = await db.rpc("campaign_save", p_id=campaign_id, p_name=name, p_audience=audience,
-                          p_playbook=playbook, p_auto_add=auto_add, p_user=user)
+                          p_playbook=playbook, p_auto_add=auto_add, p_user=user,
+                          p_resources=resources or [], p_library_ids=library_ids or [],
+                          p_step_gaps=step_gaps or None)
     return str(result) if result else None
 
 
@@ -133,9 +151,14 @@ async def campaign_set_status(campaign_id: str, status: str) -> int:
 
 
 async def campaign_audience(audience: dict, contactable: list[str], limit: int = 50,
-                            offset: int = 0) -> tuple[list[dict[str, Any]], int]:
+                            offset: int = 0, campaign_id: Optional[str] = None,
+                            include_enrolled: bool = False) -> tuple[list[dict[str, Any]], int]:
+    """Matching shared leads not in the campaign. Without include_enrolled
+    only leads in no cold sequence yet; with it (and a campaign_id) also
+    leads already in a sequence, which may join another campaign (0021)."""
     rows = await db.rows("campaign_audience", p_audience=audience, p_contactable=contactable,
-                         p_limit=limit, p_offset=offset)
+                         p_limit=limit, p_offset=offset, p_campaign_id=campaign_id,
+                         p_include_enrolled=include_enrolled)
     total = int(rows[0]["total"]) if rows else 0
     return [{k: v for k, v in r.items() if k != "total"} for r in rows], total
 

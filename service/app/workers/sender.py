@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
+from app import campaigns
 from app import repository as repo
 from app import settings_store
 from app.config import get_settings
@@ -213,12 +214,15 @@ async def _run(claim, *, respect_hours: bool) -> dict[str, int]:
             stats["skipped"] += 1
             continue
 
-        # A paused (or not yet started) campaign holds its emails; an ended
-        # one stops its sequences. General leads (no campaign) send as before.
-        campaign = await repo.campaign_for_lead(lead["id"])
-        if campaign and campaign.get("status") != "active":
-            if campaign.get("status") == "ended":
-                await repo.remove_from_sequence(lead["id"], f'campaign "{campaign.get("name")}" ended')
+        # A lead's emails go out while at least one of its campaigns runs.
+        # None running but one paused (or not started): they wait. All ended:
+        # the sequence stops. General leads (no campaign) send as before.
+        lead_campaigns = await repo.campaigns_for_lead(lead["id"])
+        statuses = {c.get("status") for c in lead_campaigns}
+        if lead_campaigns and "active" not in statuses:
+            if statuses <= {"ended"}:
+                await repo.remove_from_sequence(
+                    lead["id"], campaigns.ended_note([str(c.get("name")) for c in lead_campaigns]))
                 stats["skipped"] += 1
             else:
                 await repo.defer_step(step_id, now + timedelta(hours=1))

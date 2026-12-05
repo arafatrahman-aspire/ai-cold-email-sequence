@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
+from app import campaigns
 from app import repository as repo
 from app import settings_store
 from app.graph.build import generate_sequence
@@ -39,15 +40,18 @@ async def process_lead(lead: dict) -> str:
         await repo.mark_lead(lead_id, "unsubscribed", "address on suppression list")
         return "unsubscribed"
 
-    # A campaign's playbook steers the writing; General leads write as before.
-    campaign = await repo.campaign_for_lead(lead_id)
-    if campaign and campaign.get("status") == "ended":
-        await repo.mark_lead(lead_id, "stopped", f'campaign "{campaign.get("name")}" ended')
+    # The lead's campaigns steer the writing (playbook, resources) and the
+    # send days; General leads write and send as before.
+    ctx = await campaigns.for_lead(lead_id)
+    if ctx.status == "ended":
+        await repo.mark_lead(lead_id, "stopped", campaigns.ended_note(ctx.names))
         return "stopped"
-    if campaign and campaign.get("playbook"):
-        lead = {**lead, "playbook": campaign["playbook"]}
+    if ctx.playbook:
+        lead = {**lead, "playbook": ctx.playbook}
+    if ctx.resources:
+        lead = {**lead, "resources": ctx.resources}
 
-    gaps = await settings_store.step_gaps()
+    gaps = ctx.step_gaps or await settings_store.step_gaps()
     hours = await settings_store.business_hours(lead.get("timezone"))
 
     try:

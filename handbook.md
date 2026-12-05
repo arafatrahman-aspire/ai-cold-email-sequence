@@ -112,7 +112,8 @@ test and developer tools.
 | **Enrollment** | A lead taken into the cold sequence (`cold_email.enrollments`). One per address |
 | **Sequence** | The 4 cold emails written for one lead; emails 2–4 are replies in the same thread |
 | **Persona** | Which angle a lead gets: **CISO** (security/risk/compliance), **IT** (phishing simulation, low admin), **HR** (training completion) |
-| **Campaign** | A named group of cold leads with its own audience filter and *playbook* (angle, value points, proof, offer, call to action, tone, banned claims) |
+| **Campaign** | A named group of cold leads with its own audience filter, *playbook* (angle, value points, proof, offer, call to action, tone, banned claims), *resources* and, optionally, its own send days. A lead can be in several campaigns |
+| **Resource** | A blog post, guide, case study or link a campaign gives the AI: either picked from the shared library (Email Nurture → Content → Resources) or added to the campaign only. Cold emails use its facts (never its link); reply answers may link one |
 | **Inbox** | A sending mailbox (`cold_email.inboxes`) with a daily cap; used round-robin |
 | **Suppression list** | Addresses / domains that must never be emailed (all services check it) |
 | **Kill switch** | Setting `sequence_enabled`; off = no cold email is sent |
@@ -218,7 +219,7 @@ test and developer tools.
 | Page | What you do there |
 |---|---|
 | **Overview** | Pipeline numbers, inbox usage vs. daily cap, leads that need attention (with **Retry**), upcoming sends, **Send now** (skips only the business-hours wait) |
-| **Campaigns** | Create a campaign: pick the audience (titles, industries, countries, sources, score tiers), write the playbook (angle, value points, proof, offer, call to action, tone, banned claims). Start, pause, resume or end it. Leads added to a paused campaign wait |
+| **Campaigns** | Create a campaign: pick the audience (titles, industries, countries, sources, score tiers), write the playbook (angle, value points, proof, offer, call to action, tone, banned claims), tick resources from the shared library and add campaign-only ones (title, link, type, what it says), and keep the default send days or set its own. Start, pause, resume or end it. Leads added to a paused campaign wait. Leads already in a sequence can join a campaign too: their written emails stay, their replies use its material |
 | **Enroll** | Browse every shared lead with its sequence state; tick leads to **Enroll**, **Remove** or **Enroll again**. Correct a missing job title, company or timezone when enrolling. See and edit a lead's drafted emails before they are sent |
 | **Email design** | Signature (name, title, company, website, phone), brand colour, sign-off, opt-out line, layout (**Plain** recommended, or **Card**), whether to send HTML, and whether to add the List-Unsubscribe header. The **preview** shows each email type exactly as it arrives, on desktop or phone |
 | **Preview** *(admin)* | Have the AI write a sequence for a made-up lead; nothing is saved or sent |
@@ -312,7 +313,17 @@ timeline of everything sent and received.
   retry with the errors; then *Needs review*.
 - **Scheduling**: default Mon–Fri 09:00–17:00 *in the lead's timezone*; Sun–Thu
   weeks for several countries; spacing `[0, 3, 7, 12]` business days (the length
-  of the list is the sequence length). Due outside hours → next business morning.
+  of the list is the sequence length), or the campaign's own send days. A change
+  to a campaign's days applies to sequences written afterwards; scheduled emails
+  keep their dates. Due outside hours → next business morning.
+- **Campaigns** (`app/campaigns.py`): a lead's open campaigns are merged, first
+  joined first. Angle, offer, call to action and tone come from the first that
+  sets them; points, proof and "never say" are combined; resources are each
+  campaign's own plus its library picks; send days are the first campaign's
+  own, else the default. Resources go into the prompt as background facts:
+  cold emails may not contain a link (validation rejects one). A lead's emails
+  send while *any* of its campaigns runs, wait while none runs and one is not
+  started or paused, and stop when all have ended.
 - **Sending**: the template (`mail/templates.py`) wraps the AI text in the chosen
   layout with the signature; HTML + plain text. Steps 2–4 thread under email 1.
   Inboxes rotate; caps are reserved atomically.
@@ -344,6 +355,12 @@ reply shows *Needs you*. Drafts may not invent meetings or times: a draft that
 names an unoffered time or promises an invite with nothing booked is replaced
 by a template. A draft is cancelled at send time if the lead has since been
 suppressed. Approving an answer (or **Mark as handled**) clears *Needs you*.
+
+**Campaign material**: answers to a lead in campaigns follow their "never
+say" list. *Interested* and *objection* answers may link one of the campaign's
+resources when it helps, and objection answers may cite its proof. A draft
+with any link we did not give it (booking link, meeting link or a resource),
+more than one resource link, or a banned claim is replaced by the template.
 
 **Learning**: when you edit an AI answer before sending, the AI's original is
 kept; later answers of the same kind use your edited versions as style
@@ -479,7 +496,7 @@ editing `cold_email.inboxes`), and `/health` pings the database at most every
 | `meetings` | Bookings: provider, external id, time, attendee, link, status, reminder sent |
 | `contacts` | Referred people who are not in `public.leads` |
 | `suppression_list` | Blocked addresses / domains, with reason |
-| `campaigns`, `campaign_leads` | Campaigns and their leads |
+| `campaigns`, `campaign_leads` | Campaigns (with resources, library picks, own send days) and their leads; one row per lead and campaign |
 | `nurture_enrollments`, `nurture_messages`, `nurture_events` | Nurture journeys, emails, timeline |
 | `email_events` | Brevo engagement events |
 

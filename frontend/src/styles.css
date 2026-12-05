@@ -721,6 +721,14 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .campaign-preview { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; }
 @media (max-width: 760px) { .campaign-row { grid-template-columns: 1fr; } }
 .campaign-toggle { display: flex; align-items: center; gap: 10px; }
+.resource-library { display: flex; flex-direction: column; gap: 6px; max-height: 280px; overflow: auto; }
+.resource-pick { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid var(--baseline); border-radius: 8px; cursor: pointer; background: var(--surface); }
+.resource-pick.is-on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.resource-pick input { margin-top: 3px; }
+.resource-summary { display: block; font-size: 13px; }
+.resource-row { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--baseline); border-radius: 8px; }
+.resource-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
+@media (max-width: 760px) { .resource-fields { grid-template-columns: 1fr; } }
 
 /* Email design and previews */
 .design-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; align-items: start; }
