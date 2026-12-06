@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, setCsrfToken } from './api.js'
 import LeadJourney from './components/LeadJourney.jsx'
 import Campaigns from './components/Campaigns.jsx'
@@ -20,97 +20,97 @@ import Drafts from './components/triage/Drafts.jsx'
 import { FollowUps, Meetings } from './components/triage/Meetings.jsx'
 import TriageReplies from './components/triage/TriageReplies.jsx'
 import TriageSettings from './components/triage/TriageSettings.jsx'
-import { Badge, ConfirmHost, Toaster, UserContext, Views, isAdminUser, toast, useAutoRefresh } from './components/ui.jsx'
+import { Badge, ConfirmHost, Toaster, UserContext, isAdminUser, toast, useAutoRefresh } from './components/ui.jsx'
 
-// One sidebar, in sections. A page is addressed by the hash: #campaigns,
-// #triage/replies, #nurture/leads; an optional last part picks a view inside
-// the page (#triage/replies/drafts).
+// Five areas in the sidebar; each area's pages are tabs under its title.
+// The hash holds both: #outreach/campaigns, #replies/inbox; an optional third
+// part picks a view inside a page (#outreach/drafts/held).
 const ICONS = {
   overview: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
-  campaigns: 'M5 21V4h12l-2 4 2 4H5',
-  enroll: 'M16 20a4 4 0 0 0-8 0M12 12a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM21 20a3.5 3.5 0 0 0-3-3.5M3 20a3.5 3.5 0 0 1 3-3.5',
-  drafts: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h4',
-  deliverability: 'M4 20V11M10 20V5M16 20v-6M21 20H3',
-  inbox: 'M4 13l3-8h10l3 8v6H4zM4 13h5l1 2h4l1-2h5',
-  meetings: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
-  library: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6',
-  dashboard: 'M3 12h4l3-8 4 16 3-8h4',
-  leads: 'M15 19a6 6 0 0 0-12 0M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M16 11h6',
-  review: 'M4 4h16v16H4zM8 12l3 3 5-6',
-  handoffs: 'M21 3L10 14M21 3l-7 18-4-7-7-4z',
-  content: 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5',
+  outreach: 'M21 3L10 14M21 3l-7 18-4-7-7-4z',
+  replies: 'M4 13l3-8h10l3 8v6H4zM4 13h5l1 2h4l1-2h5',
+  nurture: 'M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z',
   settings: 'M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4',
-  design: 'M4 20l4-1 11-11-3-3L5 16l-1 4zM14 6l3 3',
-  diagnostics: 'M14.5 5.5a4 4 0 0 0 4.9 4.9L10 19.8 5.2 15l9.3-9.5z',
+  bell: 'M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0',
+  plus: 'M12 5v14M5 12h14',
+  logout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
+  mark: 'M4 7l8 5.5L20 7M4 7v10h16V7',
 }
 
-// [route, label, icon, admin only]
-const SECTIONS = [
-  { title: null, pages: [['overview', 'Overview', 'overview']] },
-  { title: 'Outreach', pages: [
-    ['campaigns', 'Campaigns', 'campaigns'],
-    ['enroll', 'Leads', 'enroll'],
-    ['drafts', 'Drafts', 'drafts'],
-    ['deliverability', 'Deliverability', 'deliverability'],
-  ] },
-  { title: 'Replies', pages: [
-    ['triage/replies', 'Inbox', 'inbox'],
-    ['triage/meetings', 'Meetings', 'meetings'],
-    ['triage/library', 'Answer library', 'library'],
-  ] },
-  { title: 'Email Nurture', pages: [
-    ['nurture/dashboard', 'Dashboard', 'dashboard'],
-    ['nurture/leads', 'Leads', 'leads'],
-    ['nurture/review', 'Review & schedule', 'review'],
-    ['nurture/handoffs', 'Hand-offs', 'handoffs'],
-    ['nurture/content', 'Content', 'content'],
-  ] },
-  { title: 'Settings', pages: [
-    ['design', 'Email design', 'design'],
-    ['settings', 'General', 'settings', 'admin'],
-    ['triage/settings', 'Replies', 'inbox', 'admin'],
-    ['nurture/settings', 'Email Nurture', 'review', 'admin'],
-    ['diagnostics', 'Diagnostics', 'diagnostics', 'admin'],
-  ] },
+// [id, title, icon, tabs: [[id, label, admin only]], admin only]
+const AREAS = [
+  ['overview', 'Overview', 'overview', []],
+  ['outreach', 'Cold outreach', 'outreach', [
+    ['campaigns', 'Campaigns'], ['leads', 'Leads'], ['drafts', 'Drafts'],
+    ['deliverability', 'Deliverability'], ['design', 'Email design'],
+  ]],
+  ['replies', 'Replies', 'replies', [
+    ['inbox', 'Inbox'], ['answers', 'Answers to approve'], ['snoozed', 'Snoozed'],
+    ['meetings', 'Meetings'], ['library', 'Answer library'],
+  ]],
+  ['nurture', 'Email Nurture', 'nurture', [
+    ['dashboard', 'Dashboard'], ['leads', 'Leads'], ['review', 'Review'], ['schedule', 'Schedule'],
+    ['handoffs', 'Hand-offs'], ['content', 'Content'],
+  ]],
+  ['settings', 'Settings', 'settings', [
+    ['general', 'General'], ['replies', 'Replies'], ['nurture', 'Email Nurture'], ['diagnostics', 'Diagnostics'],
+  ], 'admin'],
 ]
 
 // Old addresses (bookmarks, alert emails) -> where that page lives now.
 const ALIASES = {
-  replies: 'triage/replies',
-  triage: 'triage/replies',
-  'triage/drafts': 'triage/replies/drafts',
-  'triage/follow-ups': 'triage/replies/snoozed',
-  'triage/accuracy': 'diagnostics/accuracy',
-  nurture: 'nurture/dashboard',
-  'nurture/calendar': 'nurture/review/calendar',
-  preview: 'diagnostics/preview',
-  tools: 'diagnostics/persona',
+  campaigns: 'outreach/campaigns', enroll: 'outreach/leads', drafts: 'outreach/drafts',
+  deliverability: 'outreach/deliverability', design: 'outreach/design', preview: 'settings/diagnostics/preview',
+  tools: 'settings/diagnostics/persona', diagnostics: 'settings/diagnostics',
+  'triage/replies/drafts': 'replies/answers', 'triage/replies/snoozed': 'replies/snoozed',
+  'triage/replies': 'replies/inbox', 'triage/drafts': 'replies/answers', 'triage/follow-ups': 'replies/snoozed',
+  'triage/meetings': 'replies/meetings', 'triage/library': 'replies/library', 'triage/accuracy': 'settings/diagnostics/accuracy',
+  'triage/settings': 'settings/replies', triage: 'replies/inbox',
+  'nurture/review/calendar': 'nurture/schedule', 'nurture/calendar': 'nurture/schedule', 'nurture/settings': 'settings/nurture',
 }
 
-const sectionsFor = (admin) => SECTIONS
-  .map((s) => ({ ...s, pages: s.pages.filter(([, , , only]) => admin || only !== 'admin') }))
-  .filter((s) => s.pages.length)
+const areasFor = (admin) => AREAS.filter((a) => admin || a[4] !== 'admin')
 
 function readHash(admin) {
   let hash = decodeURIComponent(window.location.hash.replace(/^#/, ''))
-  for (const [old, now] of Object.entries(ALIASES)) {
-    if (hash === old || hash.startsWith(`${old}/`)) { hash = now + hash.slice(old.length); break }
+  if (hash === 'settings') hash = 'settings/general'
+  const keys = Object.keys(ALIASES).sort((x, y) => y.length - x.length)
+  for (const old of keys) {
+    if (hash === old || hash.startsWith(`${old}/`)) { hash = ALIASES[old] + hash.slice(old.length); break }
   }
-  const parts = hash.split('/')
+  const [first, second, third] = hash.split('/')
   // One lead's journey: #lead/<uuid>. Not in the menu; reached from any lead.
-  if (parts[0] === 'lead' && /^[0-9a-f-]{36}$/i.test(parts[1] || '')) return { page: 'lead', view: parts[1] }
-  const pages = sectionsFor(admin).flatMap((s) => s.pages)
-  for (const len of [2, 1]) {
-    const route = parts.slice(0, len).join('/')
-    if (pages.some(([r]) => r === route)) return { page: route, view: parts[len] || '' }
-  }
-  return { page: 'overview', view: '' }
+  if (first === 'lead' && /^[0-9a-f-]{36}$/i.test(second || '')) return { area: 'lead', tab: second, view: '' }
+  const area = areasFor(admin).find(([id]) => id === first)
+  if (!area) return { area: 'overview', tab: '', view: '' }
+  const tabs = area[3]
+  if (!tabs.length) return { area: area[0], tab: '', view: '' }
+  const tab = tabs.find(([id]) => id === second)
+  return { area: area[0], tab: tab ? tab[0] : tabs[0][0], view: tab ? third || '' : '' }
 }
 
-const go = (page, view) => { window.location.hash = view ? `${page}/${view}` : page }
+const hrefFor = (area, tab, view) => `#${[area, tab, view].filter(Boolean).join('/')}`
 
 function Icon({ d }) {
   return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={d} /></svg>
+}
+
+// Underlined tabs; the line slides to the chosen one.
+function Tabs({ area, tabs, current }) {
+  const ref = useRef(null)
+  const [bar, setBar] = useState(null)
+  useLayoutEffect(() => {
+    const el = ref.current?.querySelector('[aria-current="page"]')
+    setBar(el ? { left: el.offsetLeft, width: el.offsetWidth } : null)
+  }, [current, tabs.length])
+  return (
+    <nav className="tabs" ref={ref} aria-label="Pages">
+      {tabs.map(([id, label]) => (
+        <a key={id} href={hrefFor(area, id)} className="tab" aria-current={current === id ? 'page' : undefined}>{label}</a>
+      ))}
+      {bar && <span className="tab-bar" style={{ transform: `translateX(${bar.left}px)`, width: bar.width }} aria-hidden="true" />}
+    </nav>
+  )
 }
 
 const THEME_KEY = 'outreach.theme'
@@ -240,18 +240,17 @@ function DeliverabilityBanner({ alerts }) {
         <div key={c.id} className="note note-critical" role="alert">
           <Badge tone="critical">Campaign paused</Badge>
           <span><strong>{c.name}</strong> was paused automatically: {c.reason}. Its unsent emails are held for review.</span>
-          <a className="btn btn-sm" href="#drafts/held">Review held emails</a>
+          <a className="btn btn-sm" href="#outreach/drafts/held">Review held emails</a>
         </div>
       ))}
       {!alerts.paused?.length && waiting > 0 && (
-        <div className="note note-warning" role="status">
-          <Badge tone="warning">Needs review</Badge>
+        <div className="note note-info" role="status">
           <span>
             {alerts.held ? `${alerts.held} email${alerts.held === 1 ? ' is' : 's are'} held` : ''}
             {alerts.held && alerts.failed ? ' and ' : ''}
             {alerts.failed ? `${alerts.failed} could not be sent` : ''}. A person needs to check {waiting === 1 ? 'it' : 'them'} before {waiting === 1 ? 'it goes' : 'they go'} out.
           </span>
-          <a className="btn btn-sm" href={alerts.held ? '#drafts/held' : '#drafts/failed'}>Open Drafts</a>
+          <a className="btn btn-sm" href={alerts.held ? '#outreach/drafts/held' : '#outreach/drafts/failed'}>Open Drafts</a>
         </div>
       )}
     </div>
@@ -260,7 +259,8 @@ function DeliverabilityBanner({ alerts }) {
 
 function Console({ user, onLogout }) {
   const admin = isAdminUser(user)
-  const [{ page, view }, setRoute] = useState(() => readHash(admin))
+  const [route, setRoute] = useState(() => readHash(admin))
+  const { area, tab, view } = route
   const [theme, setTheme] = useState(readTheme)
   const [health, setHealth] = useState(null)
   const [healthError, setHealthError] = useState(null)
@@ -290,81 +290,81 @@ function Console({ user, onLogout }) {
     }
   }, [])
   useEffect(() => { refreshHealth() }, [refreshHealth])
-  useAutoRefresh(async () => { try { setAlerts(await api.deliverabilityAlerts()) } catch { /* banner is optional */ } }, [page])
-  useEffect(() => { setNavOpen(false) }, [page, view])
+  useAutoRefresh(async () => { try { setAlerts(await api.deliverabilityAlerts()) } catch { /* banner is optional */ } }, [area, tab])
+  useEffect(() => { setNavOpen(false); window.scrollTo({ top: 0 }) }, [area, tab])
 
-  const sections = sectionsFor(admin)
-  const current = sections.flatMap((s) => s.pages.map((p) => [...p, s.title])).find(([r]) => r === page)
-  const title = page === 'lead' ? 'Lead journey' : current?.[1]
-  const crumb = page === 'lead' ? null : current?.[4]
-  const waiting = (alerts?.held || 0) + (alerts?.failed || 0)
-  const setView = (v) => go(page, v)
+  const areas = areasFor(admin)
+  const current = areas.find(([id]) => id === area)
+  const waiting = (alerts?.held || 0) + (alerts?.failed || 0) + (alerts?.paused?.length || 0)
+  const setView = (v) => { window.location.hash = hrefFor(area, tab, v) }
+  const page = `${area}/${tab}`
+  const name = (user.name || user.email || '?').split('@')[0]
 
   return (
     <UserContext.Provider value={user}>
     <div className={`shell ${navOpen ? 'nav-open' : ''}`}>
-      <aside className="sidebar" aria-label="Pages">
-        <a className="brand" href="#overview">
-          <span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
-          <span>Outreach<span className="brand-sub">Aspire Tech</span></span>
-        </a>
+      <aside className="sidebar" aria-label="Main menu">
+        <div className="brand-row">
+          <a className="brand" href="#overview">
+            <span className="brand-mark" aria-hidden="true"><Icon d={ICONS.mark} /></span>
+            <span className="brand-name">Aspire<br />Outreach</span>
+          </a>
+          <a className="bell" href="#outreach/drafts" title={waiting ? `${waiting} thing${waiting === 1 ? '' : 's'} need a person` : 'Nothing needs you'}
+            aria-label={`Notifications: ${waiting}`}>
+            <Icon d={ICONS.bell} />
+            {waiting > 0 && <span className="bell-count">{waiting > 9 ? '9+' : waiting}</span>}
+          </a>
+        </div>
+        <a className="btn btn-primary btn-block" href="#outreach/campaigns/new"><Icon d={ICONS.plus} /> New campaign</a>
         <nav className="side-nav">
-          {sections.map((s) => (
-            <div key={s.title || 'top'} className="side-section">
-              {s.title && <div className="side-title">{s.title}</div>}
-              {s.pages.map(([route, label, icon]) => {
-                const active = page === route
-                return (
-                  <a key={route} href={`#${route}`} className={`side-link ${active ? 'is-active' : ''}`}
-                    aria-current={active ? 'page' : undefined}>
-                    <Icon d={ICONS[icon]} />
-                    <span>{label}</span>
-                    {route === 'drafts' && waiting > 0 && <span className="side-count" title="Held or failed emails">{waiting}</span>}
-                  </a>
-                )
-              })}
-            </div>
+          {areas.map(([id, title, icon, tabs]) => (
+            <a key={id} href={hrefFor(id, tabs[0]?.[0])} className={`side-link ${area === id ? 'is-active' : ''}`}
+              aria-current={area === id ? 'page' : undefined}>
+              <Icon d={ICONS[icon]} />
+              <span>{title}</span>
+            </a>
           ))}
         </nav>
         <div className="side-foot">
-          <div className="user-chip" title={`${user.email} (${user.role})`}>
-            <span className="avatar" aria-hidden="true">{(user.email || '?')[0].toUpperCase()}</span>
-            <span className="user-chip-text">
-              <span className="user-chip-email">{user.email}</span>
-              <span className="user-chip-role">{user.role}</span>
-            </span>
+          <div className="theme-switch" role="group" aria-label="Theme">
+            {THEMES.map(([id, label, d]) => (
+              <button key={id} type="button" aria-pressed={theme === id} title={label} aria-label={label} onClick={() => setTheme(id)}>
+                <Icon d={d} />
+              </button>
+            ))}
           </div>
-          <button className="btn btn-sm" onClick={onLogout}>Sign out</button>
+          <div className="user-row">
+            <span className="avatar" aria-hidden="true">{name[0].toUpperCase()}</span>
+            <span className="user-text" title={user.email}>
+              <span className="user-name">{name}</span>
+              <span className="user-role">{user.role}</span>
+            </span>
+            <button className="icon-btn ghost" onClick={onLogout} title="Sign out" aria-label="Sign out"><Icon d={ICONS.logout} /></button>
+          </div>
         </div>
       </aside>
       <div className="scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
 
-      <div className="main">
-        <header className="topbar">
-          <button className="icon-btn nav-toggle" onClick={() => setNavOpen(!navOpen)} aria-label="Menu" aria-expanded={navOpen}>
+      <main className="main">
+        <div className="mobile-bar">
+          <button className="icon-btn" onClick={() => setNavOpen(!navOpen)} aria-label="Menu" aria-expanded={navOpen}>
             <Icon d="M4 7h16M4 12h16M4 17h16" />
           </button>
-          <nav className="page-title" aria-label="You are here">
-            {crumb && <><span className="crumb">{crumb}</span><span className="crumb-sep" aria-hidden="true">/</span></>}
-            <span className="crumb-page">{title}</span>
-          </nav>
-          <div className="topbar-status">
-            {healthError ? <Badge tone="critical">Backend offline</Badge>
-              : health && health.database !== 'ok' ? <Badge tone="warning">Database unavailable</Badge> : null}
-            {health?.dry_run && (
-              <span className="badge badge-info" title="DRY_RUN=true: no email actually leaves">Test mode: nothing is sent</span>
-            )}
-            <div className="theme-switch" role="group" aria-label="Theme">
-              {THEMES.map(([id, label, d]) => (
-                <button key={id} type="button" aria-pressed={theme === id} title={label} aria-label={label} onClick={() => setTheme(id)}>
-                  <Icon d={d} />
-                </button>
-              ))}
+          <strong>Aspire Outreach</strong>
+        </div>
+        <header className="page-header">
+          <div className="page-heading">
+            <h1>{area === 'lead' ? 'Lead journey' : current?.[1]}</h1>
+            <div className="page-status">
+              {healthError ? <Badge tone="critical">Backend offline</Badge>
+                : health && health.database !== 'ok' ? <Badge tone="warning">Database unavailable</Badge> : null}
+              {health?.dry_run && <span className="badge badge-info" title="DRY_RUN=true: no email actually leaves">Test mode: nothing is sent</span>}
             </div>
           </div>
+          {current?.[3].length > 0 && <Tabs area={area} tabs={current[3]} current={tab} />}
         </header>
 
-        <main className="content">
+        <div className="content">
           {healthError && (
             <div className="note note-critical" role="alert">
               <Badge tone="critical">Backend offline</Badge>
@@ -374,40 +374,36 @@ function Console({ user, onLogout }) {
           )}
           <DeliverabilityBanner alerts={alerts} />
 
-          {page === 'lead' && <LeadJourney leadId={view} />}
-          {page === 'overview' && <Dashboard health={health} onRefreshHealth={refreshHealth} />}
-          {page === 'campaigns' && <Campaigns />}
-          {page === 'enroll' && <Enroll />}
-          {page === 'drafts' && <DraftReview view={view} onView={setView} />}
-          {page === 'deliverability' && <Deliverability />}
-          {page === 'design' && <EmailDesign />}
-          {page === 'settings' && <Settings />}
-          {page === 'diagnostics' && <Diagnostics view={view} onView={setView} />}
+          <div className="page" key={area === 'lead' ? tab : page}>
+            {area === 'lead' && <LeadJourney leadId={tab} />}
+            {area === 'overview' && <Dashboard health={health} onRefreshHealth={refreshHealth} />}
 
-          {page === 'triage/replies' && (
-            <Views value={view || 'replies'} onChange={setView} views={[
-              ['replies', 'Replies', <TriageReplies key="r" />],
-              ['drafts', 'Answers to approve', <Drafts key="d" />],
-              ['snoozed', 'Snoozed ("not now")', <FollowUps key="f" />],
-            ]} />
-          )}
-          {page === 'triage/meetings' && <Meetings />}
-          {page === 'triage/library' && <AnswerLibrary />}
-          {page === 'triage/settings' && <TriageSettings />}
+            {page === 'outreach/campaigns' && <Campaigns startNew={view === 'new'} />}
+            {page === 'outreach/leads' && <Enroll />}
+            {page === 'outreach/drafts' && <DraftReview view={view} onView={setView} />}
+            {page === 'outreach/deliverability' && <Deliverability />}
+            {page === 'outreach/design' && <EmailDesign />}
 
-          {page === 'nurture/dashboard' && <NurtureDashboard />}
-          {page === 'nurture/leads' && <NurtureLeads />}
-          {page === 'nurture/review' && (
-            <Views value={view || 'review'} onChange={setView} views={[
-              ['review', 'To review', <NurtureReview key="r" />],
-              ['calendar', 'Schedule', <NurtureCalendar key="c" />],
-            ]} />
-          )}
-          {page === 'nurture/handoffs' && <NurtureHandoffs />}
-          {page === 'nurture/content' && <NurtureContent />}
-          {page === 'nurture/settings' && <NurtureSettings />}
-        </main>
-      </div>
+            {page === 'replies/inbox' && <TriageReplies />}
+            {page === 'replies/answers' && <Drafts />}
+            {page === 'replies/snoozed' && <FollowUps />}
+            {page === 'replies/meetings' && <Meetings />}
+            {page === 'replies/library' && <AnswerLibrary />}
+
+            {page === 'nurture/dashboard' && <NurtureDashboard />}
+            {page === 'nurture/leads' && <NurtureLeads />}
+            {page === 'nurture/review' && <NurtureReview />}
+            {page === 'nurture/schedule' && <NurtureCalendar />}
+            {page === 'nurture/handoffs' && <NurtureHandoffs />}
+            {page === 'nurture/content' && <NurtureContent />}
+
+            {page === 'settings/general' && <Settings />}
+            {page === 'settings/replies' && <TriageSettings />}
+            {page === 'settings/nurture' && <NurtureSettings />}
+            {page === 'settings/diagnostics' && <Diagnostics view={view} onView={setView} />}
+          </div>
+        </div>
+      </main>
       <Toaster />
       <ConfirmHost />
     </div>

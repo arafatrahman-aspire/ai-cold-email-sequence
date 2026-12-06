@@ -77,7 +77,7 @@ function Campaigns({ rows }) {
               <td className={`num ${r.spam > 0 ? 'is-bad' : ''}`}>{rate(r.health.spam_rate)}</td>
               <td className="num">
                 {r.held + r.failed > 0
-                  ? <a href={`#drafts/${r.held ? 'held' : 'failed'}`}>{formatNumber(r.held + r.failed)}</a>
+                  ? <a href={`#outreach/drafts/${r.held ? 'held' : 'failed'}`}>{formatNumber(r.held + r.failed)}</a>
                   : <span className="muted">0</span>}
               </td>
             </tr>
@@ -200,7 +200,7 @@ function Problems({ days }) {
                     <td>
                       {p.step_number ? `Email ${p.step_number}` : ({ nurture: 'Nurture', answer: 'Reply answer' }[p.source] || '—')}
                       {p.subject && <div className="muted">{p.subject}</div>}
-                      {p.kind === 'send_failed' && <div><a href="#drafts/failed">Review</a></div>}
+                      {p.kind === 'send_failed' && <div><a href="#outreach/drafts/failed">Review</a></div>}
                     </td>
                   </tr>
                 )

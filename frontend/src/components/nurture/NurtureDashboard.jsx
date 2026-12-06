@@ -144,7 +144,7 @@ export default function NurtureDashboard() {
     <div className="stack">
       <div className="toolbar">
         <div>
-          <h1>Email Nurture</h1>
+          <h1>How nurture is doing</h1>
           <p className="muted">Six helpful emails over about 30 days for Warm and Cold leads, handed to sales the moment they are ready.</p>
         </div>
         <button className="btn" onClick={() => load()} disabled={busy}>{busy ? <Spinner /> : null} Refresh</button>

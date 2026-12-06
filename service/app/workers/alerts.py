@@ -82,7 +82,7 @@ def alert_html(inbox: Inbox, lead: dict | None, message: IncomingMessage) -> str
         snippet = snippet[:_SNIPPET_CHARS].rstrip() + " …"
     console = os.environ.get("APP_PUBLIC_URL", "").rstrip("/")
     link = gmail_link(inbox.email, message.message_id)
-    action = (("Open in the console", f"{console}/#triage/replies") if console
+    action = (("Open in the console", f"{console}/#replies/inbox") if console
               else ("Open in Gmail", link) if link else None)
     return templates.internal(
         title=f"{name or message.from_email} replied",

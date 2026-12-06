@@ -201,15 +201,17 @@ test and developer tools.
 
 ### 4.1 Getting around
 
-- **Left sidebar**, in sections: **Overview**; **Outreach** (Campaigns, Leads,
-  Drafts, Deliverability); **Replies** (Inbox, Meetings, Answer library);
-  **Email Nurture** (Dashboard, Leads, Review & schedule, Hand-offs, Content);
-  **Settings** (Email design; for admins also General, Replies, Email Nurture,
-  Diagnostics). Your account and **Sign out** are at the bottom. A red number
-  on **Drafts** counts emails waiting for a person.
-- **Header**: where you are, a warning if the backend or database is down or
-  if *Test mode: nothing is sent* (`DRY_RUN`), and the theme switch (Light /
-  Dark / Match my device).
+- **Left sidebar**: **New campaign**, then five areas: **Overview**, **Cold
+  outreach**, **Replies**, **Email Nurture** and (admins) **Settings**. The
+  bell counts what waits for a person (held or failed emails, paused
+  campaigns) and opens Drafts. At the bottom: theme (Light / Dark / Match my
+  device), your name and **Sign out**.
+- **Each area** has its pages as tabs under its title:
+  - Cold outreach: Campaigns, Leads, Drafts, Deliverability, Email design
+  - Replies: Inbox, Answers to approve, Snoozed, Meetings, Answer library
+  - Email Nurture: Dashboard, Leads, Review, Schedule, Hand-offs, Content
+  - Settings: General, Replies, Email Nurture, Diagnostics
+  Old links (alert emails, bookmarks) still open the right page.
 - **Red banner** on every page while a campaign is paused for deliverability,
   with a link to its held emails.
 - **Toasts** (bottom right) confirm what you did; **dialogs** ask before

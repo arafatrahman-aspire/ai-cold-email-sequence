@@ -277,7 +277,7 @@ export default function Dashboard({ health, onRefreshHealth }) {
     <div className="stack">
       <div className="toolbar">
         <div>
-          <h1>Overview</h1>
+          <h1>Cold sequence at a glance</h1>
           <p className="muted">
             {updated
               ? `Updated ${updated.toLocaleTimeString()} · refreshes every 5 min`

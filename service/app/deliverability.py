@@ -115,14 +115,14 @@ async def check(now: Optional[datetime] = None) -> dict[str, int]:
                             f'The campaign "{name}" was paused automatically because {reason}.\n\n{numbers}\n\n'
                             f"{held} unsent email(s) of its leads are held. Review and fix them (Drafts -> "
                             "Held), check the lead list for bad addresses, then resume the campaign."
-                            + _console("drafts")):
+                            + _console("outreach/drafts/held")):
                 stats["alerts"] += 1
         elif not cid or row.get("status") == "active":
             if await _alert(f"warn:{cid or 'general'}", f'Deliverability problem in "{name}": {reason}',
                             f'Emails in "{name}" have a deliverability problem: {reason}.\n\n{numbers}\n\n'
                             "Nothing was paused" + (" (leads outside any campaign cannot be paused this way)"
                                                     if not cid else " (automatic pause is off in Settings)")
-                            + ". Check the Deliverability page." + _console("deliverability")):
+                            + ". Check the Deliverability page." + _console("outreach/deliverability")):
                 stats["alerts"] += 1
     return stats
 

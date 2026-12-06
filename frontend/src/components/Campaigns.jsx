@@ -389,7 +389,7 @@ function CampaignCard({ c, onEdit, onChanged }) {
         <div className="note note-critical" role="status">
           <Badge tone="critical">Paused automatically</Badge>
           <span>{c.paused_reason}. Its unsent emails are held: review them, fix the lead list, then resume.</span>
-          <a className="btn btn-sm" href="#drafts/held">Review held emails</a>
+          <a className="btn btn-sm" href="#outreach/drafts/held">Review held emails</a>
         </div>
       )}
       <Results r={c.results} />
@@ -419,9 +419,16 @@ function CampaignCard({ c, onEdit, onChanged }) {
   )
 }
 
-export default function Campaigns() {
+export default function Campaigns({ startNew = false }) {
   const [data, setData] = useState(null)
-  const [editing, setEditing] = useState(null) // null | 'new' | campaign
+  const [editing, setEditing] = useState(startNew ? 'new' : null) // null | 'new' | campaign
+  useEffect(() => { if (startNew) setEditing('new') }, [startNew])
+  // Closing the editor opened by "New campaign" (#outreach/campaigns/new) clears
+  // the address, so the button works again.
+  const close = () => {
+    setEditing(null)
+    if (window.location.hash.endsWith('/new')) window.location.hash = '#outreach/campaigns'
+  }
   const [{ busy, error }, load] = useAction(async () => setData(await api.campaigns()))
   useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const missing = error?.message?.includes('campaign') && error.message.includes('not found')
@@ -448,9 +455,9 @@ export default function Campaigns() {
       ) : <ErrorNote error={error} onRetry={load} />}
 
       {editing && (
-        <Editor campaign={editing === 'new' ? null : editing} onCancel={() => setEditing(null)}
+        <Editor campaign={editing === 'new' ? null : editing} onCancel={close}
           defaults={{ step_gaps: data?.default_step_gaps || [0, 3, 7, 12], kinds: data?.resource_kinds || Object.keys(KIND_LABELS) }}
-          onSaved={() => { setEditing(null); load() }} />
+          onSaved={() => { close(); load() }} />
       )}
 
       {data && (
