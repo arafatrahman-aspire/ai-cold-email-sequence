@@ -8,6 +8,7 @@ import {
 } from '../labels.js'
 import NeedsAttention from './NeedsAttention.jsx'
 import { Badge, Card, ErrorNote, ReplyCheckSchedule, Spinner, useAction, useAutoRefresh, useIsAdmin } from './ui.jsx'
+import Performance from './Performance.jsx'
 
 export function StatTile({ label, value, note }) {
   return (
@@ -271,13 +272,20 @@ export default function Dashboard({ health, onRefreshHealth }) {
   const inProgress = ['ready_for_outreach', 'processing', 'sequence_ready', 'sending']
     .reduce((a, k) => a + (enr[k] || 0), 0)
   const pipelineMax = Math.max(1, ...Object.values(enr))
-  const replyRate = enr.replied && enrTotal ? `${Math.round((enr.replied / enrTotal) * 100)}% of enrolled` : null
 
   return (
     <div className="stack">
-      <div className="toolbar">
+
+      {health && health.database !== 'ok' && (
+        <div className="note note-warning" role="alert">
+          <Badge tone="warning">Database unavailable</Badge>
+          <span>{health.database}</span>
+        </div>
+      )}
+      <Performance title="Cold email performance" />
+      <div className="perf-head section-gap">
         <div>
-          <h1>Cold sequence at a glance</h1>
+          <h2>Pipeline and sending today</h2>
           <p className="muted">
             {updated
               ? `Updated ${updated.toLocaleTimeString()} · refreshes every 5 min`
@@ -290,24 +298,16 @@ export default function Dashboard({ health, onRefreshHealth }) {
           {busy ? <Spinner /> : null} Refresh
         </button>
       </div>
-
-      {health && health.database !== 'ok' && (
-        <div className="note note-warning" role="alert">
-          <Badge tone="warning">Database unavailable</Badge>
-          <span>{health.database}</span>
-        </div>
-      )}
       {/* An unreachable backend is already announced at the top of the page. */}
       <ErrorNote error={error?.status === 0 ? null : error} onRetry={refresh} />
 
       <NeedsAttention refreshKey={refreshKey} onChanged={() => load()} />
 
-      <div className="stats">
-        <StatTile label="Leads enrolled" value={stats && enrTotal} note={stats && `${formatNumber(inProgress)} in progress`} />
-        <StatTile label="Emails sent" value={stats && (emails.sent || 0)} note={stats && `${formatNumber(emails.pending)} scheduled`} />
-        <StatTile label="Replies" value={stats && (enr.replied || 0)} note={replyRate} />
-        <StatTile label="Bounced" value={stats && (enr.bounced || 0)} />
-        <StatTile label="Suppressed addresses" value={stats?.suppressed} />
+      {/* Right now (the statistics above are per period). */}
+      <div className="stats stats-3">
+        <StatTile label="Leads in progress" value={stats && inProgress} note={stats && `of ${formatNumber(enrTotal)} enrolled`} />
+        <StatTile label="Emails scheduled" value={stats && (emails.pending || 0)} note="waiting for their send time" />
+        <StatTile label="Blocked addresses" value={stats?.suppressed} note="never emailed (opt-outs, bounces)" />
       </div>
 
       <div className="grid-2">

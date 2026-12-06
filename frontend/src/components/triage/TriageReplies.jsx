@@ -5,6 +5,7 @@ import { StatTile } from '../Dashboard.jsx'
 import { Badge, ErrorNote, ReplyCheckSchedule, Spinner, useAction, useAutoRefresh, confirmDialog, toast } from '../ui.jsx'
 import { LeadLink } from '../LeadJourney.jsx'
 import { DraftCard } from './Drafts.jsx'
+import EmailText from '../EmailText.jsx'
 
 const FILTERS = [['all', 'All'], ['needs_human', 'Needs you'], ...CATEGORY_ORDER.map((c) => [c, CATEGORIES[c][1]])]
 
@@ -41,29 +42,58 @@ function CheckResult({ mail, sorted }) {
   )
 }
 
-// The conversation with this lead, oldest first: what we sent, what they
-// wrote, what we answered.
-function Thread({ leadId }) {
+// "nadia.rahman@x.com" -> "NR", "arafat219@gmail.com" -> "A".
+const initials = (email) => (String(email || '?').split('@')[0].split(/[._-]+/).filter(Boolean).slice(0, 2)
+  .map((w) => w[0]).join('') || '?').toUpperCase()
+
+// The conversation with this lead, oldest first, like a chat: what we sent on
+// one side, what they wrote on the other. Older messages fold away; the reply
+// being looked at is marked.
+function Conversation({ leadId, replyId, fallback }) {
   const [items, setItems] = useState(null)
+  const [showAll, setShowAll] = useState(false)
   const [{ busy, error }, load] = useAction(async () => {
+    if (!leadId) { setItems([]); return }
     const j = await api.leadJourney(leadId)
-    setItems((j.items || []).filter((i) => ['cold_sent', 'inbound', 'answer', 'nurture_sent'].includes(i.type)
-      && (i.type !== 'answer' || ['sent', 'pending', 'approved'].includes(i.status))).reverse())
+    setItems((j.items || []).filter((i) => (['cold_sent', 'nurture_sent', 'inbound'].includes(i.type))
+      || (i.type === 'answer' && i.status === 'sent')).reverse())
   })
-  useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setShowAll(false); load() }, [leadId, replyId]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!items) return busy ? <Spinner label="Loading the conversation…" /> : <ErrorNote error={error} onRetry={load} />
+  const list = items.length ? items : [fallback]
+  const FOLD = 4
+  const hidden = showAll ? 0 : Math.max(0, list.length - FOLD)
+  let lastSubject = ''
   return (
-    <ol className="thread">
-      {items.map((i) => {
+    <ol className="convo" aria-label="Conversation">
+      {hidden > 0 && (
+        <li className="convo-more">
+          <button type="button" className="btn btn-sm" onClick={() => setShowAll(true)}>
+            Show {hidden} earlier message{hidden === 1 ? '' : 's'}
+          </button>
+        </li>
+      )}
+      {list.slice(hidden).map((i) => {
         const ours = i.type !== 'inbound'
         const who = ours
-          ? i.type === 'answer' ? `Our answer${i.status === 'sent' ? '' : ' (not sent yet)'}` : i.type === 'cold_sent' ? `Our email ${i.step}` : `Nurture email ${i.step}`
-          : i.event_type === 'reply' ? 'They replied' : i.event_type.replace('_', ' ')
+          ? i.type === 'answer' ? 'Our answer' : i.type === 'cold_sent' ? `Our email ${i.step}` : `Nurture email ${i.step}`
+          : i.event_type === 'reply' || !i.event_type ? (i.from_email || 'They replied') : i.event_type.replace('_', ' ')
+        const subject = (i.subject || '').replace(/^\s*((re|fw|fwd)\s*:\s*)+/i, '')
+        const showSubject = subject && subject !== lastSubject
+        lastSubject = subject || lastSubject
+        const current = !ours && i.id === replyId
         return (
-          <li key={`${i.type}-${i.id}`} className={ours ? 'thread-ours' : 'thread-theirs'}>
-            <div className="thread-head"><strong>{who}</strong><span className="muted">{shortDateTime(i.at)}</span></div>
-            <div className="reply-subject">{i.subject}</div>
-            <div className="email-body">{ours ? i.body : i.snippet}</div>
+          <li key={`${i.type}-${i.id}`} className={`msg ${ours ? 'msg-ours' : 'msg-theirs'} ${current ? 'is-current' : ''}`}>
+            <span className="msg-avatar" aria-hidden="true">{ours ? 'A' : initials(i.from_email)}</span>
+            <div className="msg-bubble">
+              <div className="msg-head">
+                <strong>{who}</strong>
+                {current && <span className="tag tag-plain">This reply</span>}
+                <span className="muted">{shortDateTime(i.at)}</span>
+              </div>
+              {showSubject && <div className="msg-subject">{subject}</div>}
+              <EmailText text={ours ? i.body : i.snippet} />
+            </div>
           </li>
         )
       })}
@@ -134,16 +164,6 @@ function Times({ reply, onBooked }) {
   )
 }
 
-// Their message without the quoted earlier email ("On Mon ... wrote:" and
-// the "> " lines), which is shown only on request.
-function splitQuoted(text) {
-  const lines = (text || '').split('\n')
-  const at = lines.findIndex((l, i) => /^>/.test(l.trim()) || (/^On .+/.test(l.trim()) && /wrote:\s*$/.test(
-    [l, lines[i + 1] || ''].join(' ').trim())))
-  if (at <= 0) return [text || '', '']
-  return [lines.slice(0, at).join('\n').trim(), lines.slice(at).join('\n').trim()]
-}
-
 const replyCategory = (r) => r.human_category || r.category
 // A person already answered it (approved or sent): it needs nobody now.
 const answered = (draft) => ['approved', 'sent'].includes(draft?.status)
@@ -206,14 +226,12 @@ function WhatHappened({ actions, error }) {
 
 // The selected reply, in full, with everything you can do about it.
 function ReplyDetail({ reply, draft, onChanged, now }) {
-  const [tab, setTab] = useState('reply') // reply | thread | times
-  const [showQuoted, setShowQuoted] = useState(false)
-  useEffect(() => { setTab('reply'); setShowQuoted(false) }, [reply.id])
+  const [tab, setTab] = useState('conversation') // conversation | times
+  useEffect(() => { setTab('conversation') }, [reply.id])
   const cold = Boolean(reply.lead_id) && reply.event_type === 'reply'
   const category = replyCategory(reply)
   const [tone, label] = CATEGORIES[category] || ['neutral', 'Not sorted']
   const [sTone, sLabel] = TRIAGE_STATUS[reply.triage_status] || ['neutral', reply.triage_status || '']
-  const [message, quoted] = splitQuoted(reply.snippet)
   const [{ busy, error }, rerun] = useAction(async (cat) => {
     await api.retriage(reply.id, cat)
     await api.run('triage') // act on it now instead of within the minute
@@ -257,8 +275,7 @@ function ReplyDetail({ reply, draft, onChanged, now }) {
 
       <div className="detail-toolbar">
         <div className="seg" role="tablist" aria-label="Show">
-          <button role="tab" aria-selected={tab === 'reply'} className={tab === 'reply' ? 'is-active' : ''} onClick={() => setTab('reply')}>Reply</button>
-          {reply.lead_id && <button role="tab" aria-selected={tab === 'thread'} className={tab === 'thread' ? 'is-active' : ''} onClick={() => setTab('thread')}>Conversation</button>}
+          <button role="tab" aria-selected={tab === 'conversation'} className={tab === 'conversation' ? 'is-active' : ''} onClick={() => setTab('conversation')}>Conversation</button>
           {cold && <button role="tab" aria-selected={tab === 'times'} className={tab === 'times' ? 'is-active' : ''} onClick={() => setTab('times')}>Book a time</button>}
         </div>
         <div className="detail-tools">
@@ -286,27 +303,28 @@ function ReplyDetail({ reply, draft, onChanged, now }) {
       </div>
       <ErrorNote error={error || handleError} />
 
-      {tab === 'reply' && (
+      {tab === 'conversation' && (
         <div className="detail-body">
-          {reply.summary && <p className="detail-summary">{reply.summary}</p>}
-          <section className="their-message">
-            <span className="did-title">They wrote</span>
-            <p className="reply-subject">{reply.subject || '(no subject)'}</p>
-            <p className="email-body">{message || '(empty)'}</p>
-            {quoted && (
-              <button className="link-btn" onClick={() => setShowQuoted(!showQuoted)}>
-                {showQuoted ? 'Hide earlier email' : '··· Show earlier email'}
-              </button>
-            )}
-            {showQuoted && <p className="email-body quoted">{quoted}</p>}
+          {(reply.summary || reply.extracted?.actions?.length || reply.triage_error) && (
+            <div className="ai-strip">
+              {reply.summary && <p><span className="ai-label">AI summary</span>{reply.summary}</p>}
+              <WhatHappened actions={reply.extracted?.actions || []} error={reply.triage_error} />
+            </div>
+          )}
+          <Conversation leadId={reply.lead_id} replyId={reply.id}
+            fallback={{ type: 'inbound', id: reply.id, event_type: reply.event_type, from_email: reply.from_email,
+              subject: reply.subject, snippet: reply.snippet, at: reply.received_at }} />
+          <section className="answer-box" aria-label="Our answer">
+            <div className="answer-head">
+              <strong>{draft ? (answered(draft) ? 'Our answer' : 'Answer to send') : 'Answer'}</strong>
+              {draft?.status === 'pending' && <span className="muted">Check it, edit if needed, then approve.</span>}
+            </div>
+            {draft
+              ? <ul className="replies card-answer"><DraftCard draft={draft} now={now} onChanged={onChanged} compact /></ul>
+              : <p className="muted">No answer for this reply{category === 'not_interested' || category === 'unsubscribe' ? ' (none is needed)' : ''}.</p>}
           </section>
-          <WhatHappened actions={reply.extracted?.actions || []} error={reply.triage_error} />
-          {draft
-            ? <ul className="replies card-answer"><DraftCard draft={draft} now={now} onChanged={onChanged} compact /></ul>
-            : <p className="muted">No answer for this reply{category === 'not_interested' || category === 'unsubscribe' ? ' (none is needed)' : ''}.</p>}
         </div>
       )}
-      {tab === 'thread' && <Thread key={reply.id} leadId={reply.lead_id} />}
       {tab === 'times' && <Times key={reply.id} reply={reply} onBooked={onChanged} />}
     </article>
   )
@@ -386,8 +404,8 @@ export default function TriageReplies() {
     <div className="stack">
       <div className="toolbar">
         <div>
-          <h1>Replies</h1>
-          <p className="muted">Every reply is read and sorted automatically. Pick one to see it, its answer and what you can do.</p>
+          <h1>Inbox</h1>
+          <p className="muted">Every reply is read and sorted automatically. Pick one to see the conversation and our answer.</p>
         </div>
         <div className="toolbar-actions">
           <ReplyCheckSchedule schedule={schedule} />

@@ -772,3 +772,16 @@ async def hold_email(email_id: str, reason: str, user: str) -> bool:
 async def campaign_auto_pause(campaign_id: str, reason: str) -> int:
     """Emails held, or -1 when the campaign was not running."""
     return int(await db.rpc("campaign_auto_pause", p_id=campaign_id, p_reason=reason))
+
+
+# --- statistics (0023_campaign_stats.sql) ---------------------------------------
+
+async def cold_overview(since: datetime, campaign_id: Optional[str] = None) -> dict[str, Any]:
+    return await db.rpc("cold_overview", p_since=since, p_campaign_id=campaign_id) or {}
+
+
+async def campaign_lead_list(campaign_id: str, search: Optional[str] = None, limit: int = 50,
+                             offset: int = 0) -> tuple[list[dict[str, Any]], int]:
+    rows = await db.rows("campaign_lead_list", p_id=campaign_id, p_search=search, p_limit=limit, p_offset=offset)
+    total = int(rows[0]["total"]) if rows else 0
+    return [{k: v for k, v in r.items() if k != "total"} for r in rows], total

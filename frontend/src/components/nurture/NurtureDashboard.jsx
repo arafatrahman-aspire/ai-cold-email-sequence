@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../../api.js'
 import { formatNumber, NURTURE_PERSONAS, TEMPERATURES } from '../../labels.js'
 import { StatTile } from '../Dashboard.jsx'
-import { Badge, Card, ErrorNote, Spinner, useAction } from '../ui.jsx'
+import { Badge, Card, ErrorNote, Spinner, useAction, useIsAdmin } from '../ui.jsx'
 import AiBanner from './AiBanner.jsx'
 
 const RANGES = [
@@ -16,6 +16,7 @@ const day = (d) => d.toISOString().slice(0, 10)
 
 // Anything that stops nurture from sending, and the modes that change what it does.
 export function NurtureStatus({ status }) {
+  const admin = useIsAdmin()
   if (!status) return null
   return (
     <>
@@ -41,11 +42,12 @@ export function NurtureStatus({ status }) {
           <ul className="plain-list">{status.problems.map((p) => <li key={p}>{p}</li>)}</ul>
         </div>
       )}
-      {status.warnings?.length > 0 && (
-        <div className="note note-warning">
-          <Badge tone="warning">Check</Badge>
+      {/* Setup advice (environment variables) is for admins, folded away. */}
+      {admin && status.warnings?.length > 0 && (
+        <details className="setup-notes">
+          <summary>Setup notes for admins ({status.warnings.length})</summary>
           <ul className="plain-list">{status.warnings.map((p) => <li key={p}>{p}</li>)}</ul>
-        </div>
+        </details>
       )}
     </>
   )

@@ -78,7 +78,8 @@ function readHash(admin) {
   for (const old of keys) {
     if (hash === old || hash.startsWith(`${old}/`)) { hash = ALIASES[old] + hash.slice(old.length); break }
   }
-  const [first, second, third] = hash.split('/')
+  const parts = hash.split('/')
+  const [first, second] = parts
   // One lead's journey: #lead/<uuid>. Not in the menu; reached from any lead.
   if (first === 'lead' && /^[0-9a-f-]{36}$/i.test(second || '')) return { area: 'lead', tab: second, view: '' }
   const area = areasFor(admin).find(([id]) => id === first)
@@ -86,7 +87,7 @@ function readHash(admin) {
   const tabs = area[3]
   if (!tabs.length) return { area: area[0], tab: '', view: '' }
   const tab = tabs.find(([id]) => id === second)
-  return { area: area[0], tab: tab ? tab[0] : tabs[0][0], view: tab ? third || '' : '' }
+  return { area: area[0], tab: tab ? tab[0] : tabs[0][0], view: tab ? parts.slice(2).join('/') : '' }
 }
 
 const hrefFor = (area, tab, view) => `#${[area, tab, view].filter(Boolean).join('/')}`
@@ -378,7 +379,7 @@ function Console({ user, onLogout }) {
             {area === 'lead' && <LeadJourney leadId={tab} />}
             {area === 'overview' && <Dashboard health={health} onRefreshHealth={refreshHealth} />}
 
-            {page === 'outreach/campaigns' && <Campaigns startNew={view === 'new'} />}
+            {page === 'outreach/campaigns' && <Campaigns view={view} />}
             {page === 'outreach/leads' && <Enroll />}
             {page === 'outreach/drafts' && <DraftReview view={view} onView={setView} />}
             {page === 'outreach/deliverability' && <Deliverability />}

@@ -53,7 +53,7 @@ function Campaigns({ rows }) {
           {sorted.map((r) => (
             <tr key={r.campaign_id || 'general'}>
               <td>
-                <strong>{r.name}</strong>
+                {r.campaign_id ? <a className="lead-link" href={`#outreach/campaigns/${r.campaign_id}`}><strong>{r.name}</strong></a> : <strong>{r.name}</strong>}
                 {best === r && <span className="tag tag-good">Best reply rate</span>}
                 <div className="muted">
                   {r.campaign_id ? ({ active: 'Running', paused: 'Paused', draft: 'Not started', ended: 'Ended' }[r.status] || r.status) : 'Leads outside any campaign'}

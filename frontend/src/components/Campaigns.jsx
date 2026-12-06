@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api.js'
-import { enrollOutcome, formatNumber } from '../labels.js'
+import { CATEGORIES, ENROLLMENT_BADGE, enrollOutcome, formatNumber, relativeTime, shortDateTime } from '../labels.js'
 import { LeadLink } from './LeadJourney.jsx'
 import { CheckList, GapsEditor, TagInput, Toggle } from './settingsControls.jsx'
-import { AutoTextarea, Badge, Card, ErrorNote, Field, Spinner, useAction, confirmDialog } from './ui.jsx'
+import Performance from './Performance.jsx'
+import { AutoTextarea, Badge, Card, ErrorNote, Field, Spinner, Views, useAction, confirmDialog, toast } from './ui.jsx'
 
 const STATUS = {
   draft: ['neutral', 'Not started'],
@@ -128,21 +129,6 @@ function Group({ label, hint, children }) {
 }
 
 const pct = (n, d) => (d ? `${Math.round((n / d) * 100)}%` : '—')
-
-function Results({ r }) {
-  return (
-    <div className="campaign-numbers">
-      <span><strong>{formatNumber(r.leads)}</strong> leads</span>
-      <span><strong>{formatNumber(r.emails_sent)}</strong> emails sent</span>
-      <span><strong>{formatNumber(r.replied)}</strong> replied ({pct(r.replied, r.leads)})</span>
-      <span><strong>{formatNumber(r.interested)}</strong> interested</span>
-      <span><strong>{formatNumber(r.meetings)}</strong> meetings</span>
-      {(r.bounced > 0 || r.unsubscribed > 0) && (
-        <span className="muted">{formatNumber(r.bounced)} bounced · {formatNumber(r.unsubscribed)} unsubscribed</span>
-      )}
-    </div>
-  )
-}
 
 function Editor({ campaign, defaults, onSaved, onCancel }) {
   const [d, setD] = useState(() => (campaign ? {
@@ -349,9 +335,10 @@ function Audience({ campaign, onChanged }) {
   )
 }
 
-function CampaignCard({ c, onEdit, onChanged }) {
-  const [open, setOpen] = useState(null) // 'audience' | 'preview'
-  const [tone, label] = STATUS[c.status] || ['neutral', c.status]
+const isId = (v) => /^[0-9a-f-]{36}$/i.test(v || '')
+const go = (hash) => { window.location.hash = hash }
+
+function CampaignActions({ c, onChanged }) {
   const [{ busy, error }, act] = useAction(async (action) => {
     const words = {
       start: `Start “${c.name}”? Its leads' emails go out on schedule from now on.`,
@@ -363,26 +350,99 @@ function CampaignCard({ c, onEdit, onChanged }) {
     }[action]
     if (!(await confirmDialog(words))) return null
     const r = await api.campaignAction(c.id, action)
+    toast.success({ start: 'Campaign started', pause: 'Campaign paused', resume: 'Campaign resumed', end: 'Campaign ended' }[action])
     onChanged()
     return r
   })
-  const toggle = (what) => setOpen((o) => (o === what ? null : what))
   return (
-    <li className="draft">
-      <div className="reply-head">
-        <div className="reply-who">
-          <strong>{c.name}</strong>
-          <span className="muted">{c.playbook?.angle || 'No angle set: the AI uses each persona’s usual angle.'}</span>
-          <span className="muted">
+    <div className="draft-buttons">
+      {c.status === 'draft' && <button className="btn btn-primary" disabled={busy} onClick={() => act('start')}>Start campaign</button>}
+      {c.status === 'active' && <button className="btn" disabled={busy} onClick={() => act('pause')}>Pause</button>}
+      {c.status === 'paused' && <button className="btn btn-primary" disabled={busy} onClick={() => act('resume')}>Resume</button>}
+      {c.status !== 'ended' && <button className="btn btn-ghost btn-remove" disabled={busy} onClick={() => act('end')}>End</button>}
+      <ErrorNote error={error} />
+    </div>
+  )
+}
+
+function CampaignLeads({ campaign }) {
+  const [search, setSearch] = useState('')
+  const [offset, setOffset] = useState(0)
+  const [data, setData] = useState(null)
+  const [{ busy, error }, load] = useAction(async () => setData(await api.campaignLeads(campaign.id, { search: search.trim(), limit: 50, offset })))
+  useEffect(() => { load() }, [campaign.id, offset]) // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="stack">
+      <form className="review-search" onSubmit={(e) => { e.preventDefault(); setOffset(0); load() }}>
+        <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, email or company" />
+        <button className="btn" type="submit">Search</button>
+      </form>
+      <ErrorNote error={error} onRetry={load} />
+      {!data ? (busy && <Spinner label="Loading leads…" />) : data.leads.length === 0 ? (
+        <div className="empty">No leads in this campaign yet. Use <a href={`#outreach/campaigns/${campaign.id}/add`}>Add leads</a>.</div>
+      ) : (
+        <div className="table-wrap card table-card">
+          <table className="data-table">
+            <thead><tr><th>Lead</th><th>Status</th><th className="num">Emails sent</th><th>Last reply</th><th>Next email</th></tr></thead>
+            <tbody>
+              {data.leads.map((l) => {
+                const [tone, label] = ENROLLMENT_BADGE[l.status] || ['neutral', l.status]
+                const [ct, cl] = CATEGORIES[l.last_reply_category] || []
+                return (
+                  <tr key={l.lead_id}>
+                    <td><strong><LeadLink leadId={l.lead_id}>{l.name || l.email}</LeadLink></strong>
+                      <div className="muted">{[l.email, l.job_title, l.company].filter(Boolean).join(' · ')}</div></td>
+                    <td><Badge tone={tone}>{label}</Badge>{l.has_meeting && <span className="tag tag-good">Meeting</span>}</td>
+                    <td className="num">{formatNumber(l.emails_sent)}</td>
+                    <td>{l.last_reply_at ? <><Badge tone={ct || 'neutral'}>{cl || 'Replied'}</Badge><div className="muted">{relativeTime(l.last_reply_at)}</div></> : <span className="muted">—</span>}</td>
+                    <td className="muted">{l.next_due_at ? shortDateTime(l.next_due_at) : '—'}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+          {data.total > 50 && (
+            <div className="pager">
+              <span className="muted">{offset + 1}–{Math.min(offset + 50, data.total)} of {formatNumber(data.total)}</span>
+              <button className="btn btn-sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous</button>
+              <button className="btn btn-sm" disabled={offset + 50 >= data.total} onClick={() => setOffset(offset + 50)}>Next</button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const DETAIL_VIEWS = [['overview', 'Overview'], ['leads', 'Leads'], ['add', 'Add leads'], ['preview', 'Preview emails']]
+
+function CampaignDetail({ id, sub, defaults }) {
+  const [c, setC] = useState(null)
+  const [{ busy, error }, load] = useAction(async () => setC(await api.campaign(id)))
+  useEffect(() => { load() }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!c) return busy ? <Spinner label="Loading the campaign…" /> : <ErrorNote error={error} onRetry={load} />
+  const [tone, label] = STATUS[c.status] || ['neutral', c.status]
+  const view = sub === 'edit' || DETAIL_VIEWS.some(([v]) => v === sub) ? sub : 'overview'
+  const open = (v) => go(`#outreach/campaigns/${c.id}/${v}`)
+  const ended = c.status === 'ended'
+  return (
+    <div className="stack">
+      <a className="back-link" href="#outreach/campaigns">← All campaigns</a>
+      <div className="toolbar">
+        <div className="detail-title">
+          <h1>{c.name} <Badge tone={tone}>{label}</Badge></h1>
+          <p className="muted">{c.playbook?.angle || 'No angle set: the AI uses each persona’s usual angle.'}</p>
+          <p className="muted">
             {(() => {
               const n = (c.resources?.length || 0) + (c.library_ids?.length || 0)
-              return `${n ? `${n} resource${n === 1 ? '' : 's'}` : 'No resources'} · ${c.step_gaps?.length ? `own send days (${c.step_gaps.join(', ')})` : 'default send days'}`
+              return `${n ? `${n} resource${n === 1 ? '' : 's'}` : 'No resources'} · ${c.step_gaps?.length ? `own send days (${c.step_gaps.join(', ')})` : 'default send days'}${c.auto_add ? ' · keeps adding new matching leads' : ''}`
             })()}
-          </span>
+          </p>
         </div>
-        <div className="reply-meta">
-          <Badge tone={tone}>{label}</Badge>
-          {c.auto_add && c.status === 'active' && <span className="muted">adding new matches</span>}
+        <div className="toolbar-actions">
+          {!ended && view !== 'edit' && <button className="btn" onClick={() => open('edit')}>Edit campaign</button>}
+          {view === 'edit' && <button className="btn" onClick={() => open('overview')}>Back to overview</button>}
+          <CampaignActions c={c} onChanged={load} />
         </div>
       </div>
       {c.status === 'paused' && c.paused_reason && (
@@ -392,61 +452,73 @@ function CampaignCard({ c, onEdit, onChanged }) {
           <a className="btn btn-sm" href="#outreach/drafts/held">Review held emails</a>
         </div>
       )}
-      <Results r={c.results} />
-      {open === 'audience' && <Audience campaign={c} onChanged={onChanged} />}
-      {open === 'preview' && <Preview campaign={c} />}
-      <div className="reply-actions">
-        <div className="draft-buttons">
-          {c.status !== 'ended' && (
-            <>
-              <button className="btn btn-sm" onClick={() => toggle('audience')} aria-expanded={open === 'audience'}>
-                {open === 'audience' ? 'Hide leads' : 'Add leads'}
-              </button>
-              <button className="btn btn-ghost btn-sm" onClick={() => toggle('preview')} aria-expanded={open === 'preview'}>Preview</button>
-              <button className="btn btn-ghost btn-sm" onClick={onEdit}>Edit</button>
-            </>
-          )}
-        </div>
-        <div className="draft-buttons">
-          {c.status === 'draft' && <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => act('start')}>Start</button>}
-          {c.status === 'active' && <button className="btn btn-sm" disabled={busy} onClick={() => act('pause')}>Pause</button>}
-          {c.status === 'paused' && <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => act('resume')}>Resume</button>}
-          {c.status !== 'ended' && <button className="btn btn-ghost btn-sm btn-remove" disabled={busy} onClick={() => act('end')}>End</button>}
-        </div>
-      </div>
-      <ErrorNote error={error} />
-    </li>
+      {view !== 'edit' && <Views value={view} onChange={open} views={DETAIL_VIEWS.filter(([v]) => !ended || v !== 'add').map(([v, l]) => [v, l, null])} />}
+      {view === 'overview' && <Performance campaignId={c.id} title="How this campaign is doing" />}
+      {view === 'leads' && <CampaignLeads campaign={c} />}
+      {view === 'add' && <Audience campaign={c} onChanged={load} />}
+      {view === 'preview' && <Card><Preview campaign={c} /></Card>}
+      {view === 'edit' && (ended
+        ? <p className="note note-info">An ended campaign can no longer be changed.</p>
+        : <Editor campaign={c} defaults={defaults} onCancel={() => open('overview')}
+            onSaved={() => { toast.success('Campaign saved'); load(); open('overview') }} />)}
+    </div>
   )
 }
 
-export default function Campaigns({ startNew = false }) {
+function CampaignRow({ c, general }) {
+  const [tone, label] = general ? ['good', 'Always on'] : STATUS[c.status] || ['neutral', c.status]
+  const r = c.results
+  const open = () => !general && go(`#outreach/campaigns/${c.id}`)
+  return (
+    <tr className={general ? '' : 'is-link'} onClick={open} tabIndex={general ? undefined : 0}
+      onKeyDown={(e) => { if (e.key === 'Enter') open() }}>
+      <td>
+        <strong>{general ? 'General' : c.name}</strong>
+        <div className="muted cell-clamp">{general ? 'Leads enrolled outside a campaign' : (c.playbook?.angle || 'No angle set')}</div>
+        {c.paused_reason && <div className="cell-note is-bad">Paused automatically: {c.paused_reason}</div>}
+      </td>
+      <td><Badge tone={tone}>{label}</Badge></td>
+      <td className="num">{formatNumber(r.leads)}</td>
+      <td className="num">{formatNumber(r.emails_sent)}</td>
+      <td className="num"><strong>{pct(r.replied, r.leads)}</strong><div className="muted">{formatNumber(r.replied)}</div></td>
+      <td className="num">{formatNumber(r.interested)}</td>
+      <td className="num">{formatNumber(r.meetings)}</td>
+      <td className={`num ${r.bounced ? 'is-bad' : ''}`}>{formatNumber(r.bounced)}</td>
+      <td className="num">{!general && <span className="row-open" aria-hidden="true">›</span>}</td>
+    </tr>
+  )
+}
+
+export default function Campaigns({ view = '' }) {
   const [data, setData] = useState(null)
-  const [editing, setEditing] = useState(startNew ? 'new' : null) // null | 'new' | campaign
-  useEffect(() => { if (startNew) setEditing('new') }, [startNew])
-  // Closing the editor opened by "New campaign" (#outreach/campaigns/new) clears
-  // the address, so the button works again.
-  const close = () => {
-    setEditing(null)
-    if (window.location.hash.endsWith('/new')) window.location.hash = '#outreach/campaigns'
-  }
+  const [id, sub] = view.split('/')
+  const creating = view === 'new'
   const [{ busy, error }, load] = useAction(async () => setData(await api.campaigns()))
   useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const missing = error?.message?.includes('campaign') && error.message.includes('not found')
+  const defaults = { step_gaps: data?.default_step_gaps || [0, 3, 7, 12], kinds: data?.resource_kinds || Object.keys(KIND_LABELS) }
+
+  if (isId(id)) return <CampaignDetail id={id} sub={sub} defaults={defaults} />
+  if (creating) {
+    return (
+      <div className="stack">
+        <a className="back-link" href="#outreach/campaigns">← All campaigns</a>
+        <Editor campaign={null} defaults={defaults} onCancel={() => go('#outreach/campaigns')}
+          onSaved={(saved) => { toast.success('Campaign created'); go(saved?.id ? `#outreach/campaigns/${saved.id}/add` : '#outreach/campaigns') }} />
+      </div>
+    )
+  }
 
   return (
     <div className="stack">
       <div className="toolbar">
         <div>
           <h1>Campaigns</h1>
-          <p className="muted">
-            Each campaign has its own audience, angle, resources, send days and results. Add leads, preview what the
-            AI writes, then start it. Leads added before you start are written but not sent. A lead can be in several
-            campaigns: their material is combined, and its emails go out while any of them runs.
-          </p>
+          <p className="muted">Each campaign has its own audience, message, resources and send days. Open one to see how it is doing, its leads, or to edit it.</p>
         </div>
         <div className="toolbar-actions">
           <button className="btn" onClick={load} disabled={busy}>{busy ? <Spinner /> : null} Refresh</button>
-          {!editing && !missing && <button className="btn btn-primary" onClick={() => setEditing('new')}>New campaign</button>}
+          {!missing && <a className="btn btn-primary" href="#outreach/campaigns/new">New campaign</a>}
         </div>
       </div>
       {missing ? (
@@ -454,31 +526,20 @@ export default function Campaigns({ startNew = false }) {
           <span>Run <code>supabase/migrations/0017_campaigns.sql</code> in the Supabase SQL Editor to turn on campaigns.</span></div>
       ) : <ErrorNote error={error} onRetry={load} />}
 
-      {editing && (
-        <Editor campaign={editing === 'new' ? null : editing} onCancel={close}
-          defaults={{ step_gaps: data?.default_step_gaps || [0, 3, 7, 12], kinds: data?.resource_kinds || Object.keys(KIND_LABELS) }}
-          onSaved={() => { close(); load() }} />
-      )}
-
       {data && (
-        <Card>
-          <ul className="replies">
-            {data.campaigns.map((c) => (
-              <CampaignCard key={c.id} c={c} onEdit={() => setEditing(c)} onChanged={load} />
-            ))}
-            <li className="draft">
-              <div className="reply-head">
-                <div className="reply-who">
-                  <strong>General</strong>
-                  <span className="muted">Leads enrolled outside a campaign (Leads page). They are written with each persona’s usual angle.</span>
-                </div>
-                <div className="reply-meta"><Badge tone="good">Always on</Badge></div>
-              </div>
-              <Results r={data.general.results} />
-            </li>
-          </ul>
-          {data.campaigns.length === 0 && <p className="muted">No campaigns yet. Everything so far is in General.</p>}
-        </Card>
+        <div className="table-wrap card table-card">
+          <table className="data-table">
+            <thead>
+              <tr><th>Campaign</th><th>Status</th><th className="num">Leads</th><th className="num">Sent</th>
+                <th className="num">Replied</th><th className="num">Interested</th><th className="num">Meetings</th><th className="num">Bounced</th><th /></tr>
+            </thead>
+            <tbody>
+              {data.campaigns.map((c) => <CampaignRow key={c.id} c={c} />)}
+              <CampaignRow c={{ results: data.general.results }} general />
+            </tbody>
+          </table>
+          {data.campaigns.length === 0 && <p className="muted table-empty">No campaigns yet. <a href="#outreach/campaigns/new">Create the first one</a>.</p>}
+        </div>
       )}
     </div>
   )

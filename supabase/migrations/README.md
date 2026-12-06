@@ -30,6 +30,7 @@ never altered. The single write to a shared table anywhere is setting
 | `0020_reply_handled.sql` | A reply that needed a person stops showing "Needs you" once its answer is approved or someone marks it handled |
 | `0021_campaign_resources.sql` | Campaigns get resources, picks from the shared resource library and their own send days (3 columns). A lead can be in several campaigns (`campaign_leads` key becomes lead + campaign). No data is changed |
 | `0022_deliverability.sql` | Deliverability statistics (per campaign, per email of the sequence, clicked links, problems), automatic campaign pause, and held emails a person reviews (`emails.held_reason`, `campaigns.paused_reason`). Two sending functions get one extra line each, marked `-- NEW`. No data is changed |
+| `0023_campaign_stats.sql` | Statistics for one campaign or all cold email (funnel, each email, activity per day, where leads are) and a campaign's lead list. Read only |
 
 `0017` replaces two functions first defined in `0001` and `0004`. If you ever
 re-run `0001` or `0004`, run `0017` again afterwards. `0021` replaces several

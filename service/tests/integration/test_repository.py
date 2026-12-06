@@ -1038,3 +1038,35 @@ async def test_deliverability_and_held_emails(database):
     assert json.loads(json.dumps(dict(await pg.fetchrow(
         "select status, attempts, last_error from cold_email.emails where id=$1", failed["id"])))) == \
         {"status": "pending", "attempts": 0, "last_error": None}
+
+
+async def test_cold_overview_and_campaign_leads(database):
+    """0023: statistics for all cold email or one campaign, and its lead list."""
+    from app import repository as repo
+
+    pg = database
+    await _seed(pg)
+    cid = await repo.campaign_save(None, "Banks BD", {}, {}, False, "me@x")
+    assert (await repo.campaign_enroll(cid, "L-7", CONTACTABLE, True))[0] == "enrolled"
+    assert (await repo.enroll_lead("L-5", CONTACTABLE, True))[0] == "enrolled"
+    l7 = str(await pg.fetchval("select id from public.leads where lead_id='L-7'"))
+    l5 = str(await pg.fetchval("select id from public.leads where lead_id='L-5'"))
+    now = datetime.now(timezone.utc)
+    for lead in (l7, l5):
+        await repo.store_sequence(lead, "ciso", "keyword", "g", "m",
+                                  [{"step_number": n, "subject": f"s{n}", "body": "b"} for n in (1, 2)],
+                                  [now - timedelta(days=2), now + timedelta(days=3)])
+        await pg.execute("update cold_email.emails set status='sent', sent_at=now()-interval '2 days'"
+                         " where lead_id=$1::uuid and step_number=1", lead)
+    inbox = str(await pg.fetchval("select id from cold_email.inboxes limit 1"))
+    await repo.record_inbox_event(inbox, l7, "reply", "x@y", "o@x", "Re: s1", "<r@x>", None, "yes", now)
+
+    since = now - timedelta(days=7)
+    every = await repo.cold_overview(since)
+    assert (every["totals"]["sent"], every["totals"]["replied"], every["totals"]["leads"]) == (2, 1, 2)
+    assert len(every["by_day"]) == 8 and sum(d["sent"] for d in every["by_day"]) == 2
+    one = await repo.cold_overview(since, cid)
+    assert (one["totals"]["sent"], one["totals"]["replied"], one["totals"]["leads"]) == (1, 1, 1)
+    assert [s["step"] for s in one["by_step"]] == [1]
+    leads, total = await repo.campaign_lead_list(cid)
+    assert total == 1 and leads[0]["emails_sent"] == 1 and leads[0]["last_reply_at"] is not None

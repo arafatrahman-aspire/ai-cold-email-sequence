@@ -672,6 +672,21 @@ async def update_campaign(campaign_id: UUID, body: CampaignBody, user: dict = De
     return await repo.campaign_get(cid)
 
 
+@app.get("/campaigns/{campaign_id}", dependencies=[Depends(require_user)])
+async def get_campaign(campaign_id: UUID) -> dict:
+    """One campaign (for its own page)."""
+    return await _campaign(campaign_id)
+
+
+@app.get("/campaigns/{campaign_id}/leads", dependencies=[Depends(require_user)])
+async def campaign_leads(campaign_id: UUID, search: Optional[str] = None, limit: int = 50, offset: int = 0) -> dict:
+    """The campaign's leads with where each one is now."""
+    await _campaign(campaign_id)
+    leads, total = await repo.campaign_lead_list(str(campaign_id), (search or "").strip()[:100] or None,
+                                                 max(1, min(limit, 200)), max(0, offset))
+    return {"leads": leads, "total": total}
+
+
 @app.get("/campaigns/{campaign_id}/audience", dependencies=[Depends(require_user)])
 async def campaign_audience(campaign_id: UUID, limit: int = 50, offset: int = 0) -> dict:
     """Shared leads that match the campaign and are not in it yet: new leads,
@@ -781,6 +796,15 @@ async def deliverability_overview(days: Optional[int] = None) -> dict:
                        "health": deliverability.health(report.get("totals") or {}, cfg)},
             "by_campaign": campaigns_out, "by_step": report.get("by_step") or [],
             "by_persona": report.get("by_persona") or [], "links": links}
+
+
+@app.get("/stats/overview", dependencies=[Depends(require_user)])
+async def stats_overview(days: int = 30, campaign_id: Optional[UUID] = None) -> dict:
+    """Cold email at a glance (all, or one campaign): the funnel from sent to
+    meeting, each email of the sequence, activity per day, where leads are."""
+    window = max(1, min(int(days), 365))
+    out = await repo.cold_overview(_since(window), str(campaign_id) if campaign_id else None)
+    return {"days": window, **out}
 
 
 @app.get("/deliverability/problems", dependencies=[Depends(require_user)])
