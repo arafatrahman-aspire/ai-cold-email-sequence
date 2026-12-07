@@ -1020,7 +1020,21 @@ a.btn { text-decoration: none; }
 .msg-head .muted { margin-left: auto; font-size: 12px; }
 .msg-subject { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 4px; }
 .mail-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; color: var(--ink); }
-.mail-body.quoted { margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--baseline); color: var(--muted); font-size: 13px; }
+.mail-p { margin: 0 0 10px; }
+.mail-p:last-child { margin-bottom: 0; }
+.mail-list { margin: 0 0 10px; padding-left: 20px; white-space: normal; }
+.mail-list:last-child { margin-bottom: 0; }
+.mail-list li + li { margin-top: 2px; }
+.mail-body strong { font-weight: 600; }
+.mail-quote {
+  margin-top: 8px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2) 60%, transparent); animation: fade-in 0.16s ease-out;
+}
+.mail-quote .mail-body { font-size: 13px; line-height: 1.55; color: var(--ink-2); }
+.mail-quote-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 12.5px; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.mail-quote-head strong { color: var(--ink); font-weight: 600; }
+.mail-quote-head .muted { margin-left: auto; font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .mail-quote { animation: none; } }
 .mail-link { color: var(--accent-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .quote-toggle {
   margin-top: 6px; padding: 0 8px; height: 18px; line-height: 16px; border-radius: 6px; border: 1px solid var(--border);
