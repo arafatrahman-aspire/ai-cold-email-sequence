@@ -4,6 +4,7 @@ import { CATEGORIES, ENROLLMENT_BADGE, enrollOutcome, formatNumber, relativeTime
 import { LeadLink } from './LeadJourney.jsx'
 import { CheckList, GapsEditor, TagInput, Toggle } from './settingsControls.jsx'
 import Performance from './Performance.jsx'
+import CampaignInsights, { CompanyNews } from './CampaignInsights.jsx'
 import { AutoTextarea, Badge, Card, ErrorNote, Field, Spinner, Views, useAction, confirmDialog, toast } from './ui.jsx'
 
 const STATUS = {
@@ -250,6 +251,7 @@ function Preview({ campaign }) {
             {result.lead.job_title ? ` (${result.lead.job_title})` : ''}. Nothing is saved or sent.
             {result.status !== 'ok' && ' The AI could not meet every rule; a real lead would be held for review.'}
           </p>
+          {result.research && <CompanyNews research={result.research} title="Recent news the AI could use" />}
           {result.validation_errors.length > 0 && <p className="field-error">{result.validation_errors.join(' · ')}</p>}
           {result.emails.map((e) => (
             <div key={e.step_number} className="journey-body">
@@ -414,7 +416,7 @@ function CampaignLeads({ campaign }) {
   )
 }
 
-const DETAIL_VIEWS = [['overview', 'Overview'], ['leads', 'Leads'], ['add', 'Add leads'], ['preview', 'Preview emails']]
+const DETAIL_VIEWS = [['overview', 'Overview'], ['insights', 'AI insights'], ['leads', 'Leads'], ['add', 'Add leads'], ['preview', 'Preview emails']]
 
 function CampaignDetail({ id, sub, defaults }) {
   const [c, setC] = useState(null)
@@ -454,6 +456,14 @@ function CampaignDetail({ id, sub, defaults }) {
       )}
       {view !== 'edit' && <Views value={view} onChange={open} views={DETAIL_VIEWS.filter(([v]) => !ended || v !== 'add').map(([v, l]) => [v, l, null])} />}
       {view === 'overview' && <Performance campaignId={c.id} title="How this campaign is doing" />}
+      {view === 'insights' && (
+        <>
+          <CampaignInsights campaign={c} available={defaults.research} onChanged={setC} />
+          {sub === 'insights' && c.insights_status === 'researching' && !c.started_at && (
+            <p className="muted">While it runs: <a href={`#outreach/campaigns/${c.id}/add`}>add leads</a> to the campaign.</p>
+          )}
+        </>
+      )}
       {view === 'leads' && <CampaignLeads campaign={c} />}
       {view === 'add' && <Audience campaign={c} onChanged={load} />}
       {view === 'preview' && <Card><Preview campaign={c} /></Card>}
@@ -496,7 +506,8 @@ export default function Campaigns({ view = '' }) {
   const [{ busy, error }, load] = useAction(async () => setData(await api.campaigns()))
   useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const missing = error?.message?.includes('campaign') && error.message.includes('not found')
-  const defaults = { step_gaps: data?.default_step_gaps || [0, 3, 7, 12], kinds: data?.resource_kinds || Object.keys(KIND_LABELS) }
+  const defaults = { step_gaps: data?.default_step_gaps || [0, 3, 7, 12], kinds: data?.resource_kinds || Object.keys(KIND_LABELS),
+    research: data ? data.research_available !== false : true }
 
   if (isId(id)) return <CampaignDetail id={id} sub={sub} defaults={defaults} />
   if (creating) {
@@ -504,7 +515,7 @@ export default function Campaigns({ view = '' }) {
       <div className="stack">
         <a className="back-link" href="#outreach/campaigns">← All campaigns</a>
         <Editor campaign={null} defaults={defaults} onCancel={() => go('#outreach/campaigns')}
-          onSaved={(saved) => { toast.success('Campaign created'); go(saved?.id ? `#outreach/campaigns/${saved.id}/add` : '#outreach/campaigns') }} />
+          onSaved={(saved) => { toast.success('Campaign created'); go(saved?.id ? `#outreach/campaigns/${saved.id}/insights` : '#outreach/campaigns') }} />
       </div>
     )
   }

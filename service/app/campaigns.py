@@ -32,6 +32,10 @@ class CampaignContext:
     playbook: dict[str, Any] = field(default_factory=dict)
     resources: list[dict[str, Any]] = field(default_factory=list)
     step_gaps: Optional[list[int]] = None
+    # What research found about the market (0024), merged like the playbook.
+    insights: dict[str, Any] = field(default_factory=dict)
+    # The audiences' industries (a hint for the company-news search).
+    industries: list[str] = field(default_factory=list)
     # "active" | "held" (none running, one not started or paused) | "ended" | None (General)
     status: Optional[str] = None
 
@@ -120,11 +124,19 @@ def merge(campaigns: list[dict[str, Any]], library: list[dict[str, Any]]) -> Cam
                 resources.append(r)
 
     gaps = next((g for c in live if (g := valid_gaps(c.get("step_gaps")))), None)
+    found = [c.get("insights") or {} for c in live if isinstance(c.get("insights"), dict)]
+    insights = {k: v for k, v in {
+        "summary": next((str(i.get("summary")).strip() for i in found if str(i.get("summary") or "").strip()), ""),
+        **{key: _union([_items(i.get(key)) for i in found], 10)
+           for key in ("pain_points", "buying_triggers", "regulations", "objections", "angles")},
+    }.items() if v}
     return CampaignContext(
         names=[str(c.get("name")) for c in campaigns],
         playbook=playbook,
         resources=resources[:MAX_RESOURCES],
         step_gaps=gaps,
+        insights=insights,
+        industries=_union([_items((c.get("audience") or {}).get("industries")) for c in live], 5),
         status=status,
     )
 

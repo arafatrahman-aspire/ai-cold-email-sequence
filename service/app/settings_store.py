@@ -56,7 +56,10 @@ DEFAULTS: dict[str, Any] = {
         "ooo_default_days": 7,
         "context_messages": 4,
         # reminder_hours: the reminder email goes this long before a meeting (0 = off).
-        "meeting": {"slots_to_offer": 2, "days_ahead": 7, "min_notice_hours": 12, "reminder_hours": 24},
+        # noshow_email: a meeting marked "no-show" gets a short reschedule
+        # email, noshow_grace_minutes after the click (time to undo it).
+        "meeting": {"slots_to_offer": 2, "days_ahead": 7, "min_notice_hours": 12, "reminder_hours": 24,
+                    "noshow_email": True, "noshow_grace_minutes": 10},
     },
     # How every email looks (app/mail/templates.py). The sender's name is the
     # inbox's display name unless "name" is set here.
@@ -82,6 +85,10 @@ DEFAULTS: dict[str, Any] = {
     "nurture_briefs": {},
     "nurture_fallbacks": {},
     "nurture_resources": [],
+    # Web research (app/research.py, needs SERPAPI_API_KEY): recent news about
+    # a lead's company before email 1, cached per company for cache_days;
+    # news older than max_age_months is ignored (regulations: 3x as long).
+    "research": {"company_news": True, "cache_days": 14, "max_age_months": 12},
     # When lead scores were last checked (None until the first check).
     "nurture_scores_seen_at": None,
     # When the Brevo engagement sync last ran (None until the first run).

@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from app import campaigns
+from app import campaigns, research
 from app import repository as repo
 from app import settings_store
 from app.graph.build import generate_sequence
@@ -51,6 +51,14 @@ async def process_lead(lead: dict) -> str:
         lead = {**lead, "playbook": ctx.playbook}
     if ctx.resources:
         lead = {**lead, "resources": ctx.resources}
+    if ctx.insights:
+        lead = {**lead, "insights": ctx.insights}
+    if ctx.industries:
+        lead = {**lead, "industries": ctx.industries}
+    # Recent news about the company for email 1 (never blocks writing).
+    found = await research.company_signals(lead)
+    if found and found["signals"]:
+        lead = {**lead, "signals": found["signals"]}
 
     gaps = ctx.step_gaps or await settings_store.step_gaps()
     hours = await settings_store.business_hours(lead.get("timezone"))
@@ -86,6 +94,8 @@ async def process_lead(lead: dict) -> str:
         emails=emails,
         due_dates=due_dates,
     )
+    if found is not None:
+        await repo.set_lead_research(lead_id, found)
     log.info(
         "lead %s: %d-step %s sequence ready, timezone %s (from %s), first send %s",
         lead_id, len(emails), persona, lead.get("timezone"),

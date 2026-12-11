@@ -380,7 +380,7 @@ function Console({ user, onLogout }) {
             {area === 'overview' && <Dashboard health={health} onRefreshHealth={refreshHealth} />}
 
             {page === 'outreach/campaigns' && <Campaigns view={view} />}
-            {page === 'outreach/leads' && <Enroll />}
+            {page === 'outreach/leads' && <Enroll dev={health?.environment === 'dev'} />}
             {page === 'outreach/drafts' && <DraftReview view={view} onView={setView} />}
             {page === 'outreach/deliverability' && <Deliverability />}
             {page === 'outreach/design' && <EmailDesign />}

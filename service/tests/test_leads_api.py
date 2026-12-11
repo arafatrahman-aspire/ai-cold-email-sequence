@@ -162,3 +162,32 @@ def test_campaign_routes_reach_the_right_handler(client, monkeypatch):
     assert c.post(f"/campaigns/{cid}/pause").status_code == 200
     assert c.post(f"/campaigns/{cid}/explode").status_code == 404
     assert calls == [("enroll", lead), ("status", "paused")]
+
+
+def test_dev_reset_only_in_dev_and_only_for_admins(client, monkeypatch):
+    """Leads -> Reset (APP_ENV=dev): wipes one lead's history; refused in production."""
+
+    c, _ = client
+    lead = "00000000-0000-0000-0000-000000000001"
+    seen = []
+
+    async def reset(lead_id):
+        seen.append(lead_id)
+        return {"outcome": "busy"} if lead_id.endswith("2") else {"outcome": "reset", "cold_emails": 3}
+
+    monkeypatch.setattr(repo, "dev_reset_lead", reset)
+    env = {"value": "production"}
+    monkeypatch.setattr(main, "get_settings", lambda: type("S", (), {"app_env": env["value"]})())
+
+    # Not an admin: refused before anything else.
+    assert c.post(f"/dev/leads/{lead}/reset").status_code == 403
+
+    main.app.dependency_overrides[main.require_admin] = lambda: {"email": "admin@aspire.com", "role": "admin"}
+    r = c.post(f"/dev/leads/{lead}/reset")
+    assert r.status_code == 403 and "APP_ENV=dev" in r.json()["detail"] and seen == []
+
+    env["value"] = "dev"
+    r = c.post(f"/dev/leads/{lead}/reset")
+    assert r.status_code == 200 and r.json() == {"outcome": "reset", "cold_emails": 3} and seen == [lead]
+    assert c.post("/dev/leads/00000000-0000-0000-0000-000000000002/reset").status_code == 409
+    assert c.post("/dev/leads/not-a-uuid/reset").status_code == 422

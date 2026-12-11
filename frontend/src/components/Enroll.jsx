@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import { api } from '../api.js'
 import { EMAIL_STATUSES, ENROLLMENT_BADGE, enrollOutcome, formatNumber, relativeTime, shortDateTime } from '../labels.js'
-import { AutoTextarea, Badge, Card, ErrorNote, Field, Spinner, useAction, confirmDialog, toast } from './ui.jsx'
+import { AutoTextarea, Badge, Card, ErrorNote, Field, Spinner, useAction, useIsAdmin, confirmDialog, toast } from './ui.jsx'
 import { LeadLink } from './LeadJourney.jsx'
 import EmailPreview from './EmailPreview.jsx'
 
@@ -165,7 +165,27 @@ function confirmText(action, leads) {
   return null
 }
 
-function LeadBrowser() {
+// APP_ENV=dev: forget everything about a lead so it can be tested again from
+// the start (service: POST /dev/leads/{id}/reset, 0025_dev_reset.sql).
+const RESET_CONFIRM = (l) =>
+  `Reset ${who(l)}? (test environment)\n\nThis permanently deletes the lead's cold sequence, sent and unsent emails, ` +
+  'replies, AI answers, meetings, nurture emails, opens and clicks, and removes the address from the suppression ' +
+  'list (an unsubscribe recorded here also clears DNC). The lead itself stays and can be enrolled as new.\n\n' +
+  'Bookings in the calendar are not cancelled there.'
+
+function resetSummary(l, r) {
+  const parts = [
+    [r.cold_emails, 'cold email', 'cold emails'], [r.replies, 'reply', 'replies'], [r.answers, 'answer', 'answers'],
+    [r.meetings, 'meeting', 'meetings'], [r.nurture_emails, 'nurture email', 'nurture emails'],
+    [r.engagement_events, 'open/click event', 'open/click events'],
+  ].filter(([n]) => n > 0).map(([n, one, many]) => `${formatNumber(n)} ${n === 1 ? one : many}`)
+  const extra = [r.unsuppressed ? 'unblocked' : null, r.dnc_cleared ? 'DNC cleared' : null].filter(Boolean)
+  return `${who(l)} is fresh again.${parts.length ? ` Deleted ${parts.join(', ')}.` : ''}${extra.length ? ` ${extra.join(', ')}.` : ''}`
+}
+
+function LeadBrowser({ dev }) {
+  const admin = useIsAdmin()
+  const canReset = dev && admin
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
   const [view, setView] = useState('all')
@@ -238,6 +258,15 @@ function LeadBrowser() {
     await load()
   })
 
+  const [{ busy: resetting, error: resetError }, reset] = useAction(async (lead) => {
+    if (!(await confirmDialog(RESET_CONFIRM(lead)))) return
+    const r = await api.devResetLead(lead.id)
+    setOpen((o) => { const next = new Set(o); next.delete(lead.id); return next })
+    setSelected((m) => { const next = new Map(m); next.delete(lead.id); return next })
+    toast.success(resetSummary(lead, r))
+    await load()
+  })
+
   const leads = data?.leads || []
   const actionable = leads.filter((l) => actionFor(l))
   const picked = [...selected.values()]
@@ -260,7 +289,7 @@ function LeadBrowser() {
     })
 
   const total = data?.total ?? 0
-  const busy = acting || loading
+  const busy = acting || loading || resetting
   return (
     <div className="stack">
       <div className="lead-filters">
@@ -305,6 +334,7 @@ function LeadBrowser() {
       )}
       <ErrorNote error={error} onRetry={load} />
       <ErrorNote error={actError} />
+      <ErrorNote error={resetError} />
 
       {picked.length > 0 && (
         <div className="save-bar is-dirty" role="region" aria-label="Selected leads">
@@ -380,6 +410,11 @@ function LeadBrowser() {
                         </button>
                       )}{' '}
                       <RowAction lead={l} busy={busy} onAct={act} />
+                      {canReset && (l.enrollment_status || l.blocked) && (
+                        <button className="btn btn-ghost btn-sm btn-remove" disabled={busy || l.enrollment_status === 'processing'}
+                          title="Test environment: delete this lead's whole history so it can be enrolled as new"
+                          onClick={() => reset(l)}>Reset</button>
+                      )}
                     </td>
                   </tr>
                   {open.has(l.id) && (
@@ -547,7 +582,7 @@ function EnrollById() {
   )
 }
 
-export default function Enroll() {
+export default function Enroll({ dev = false }) {
   return (
     <div className="stack">
       <div className="toolbar">
@@ -559,7 +594,13 @@ export default function Enroll() {
           </p>
         </div>
       </div>
-      <LeadBrowser />
+      {dev && (
+        <div className="note note-warning" role="note">
+          <Badge tone="warning">Test environment</Badge>
+          <span>APP_ENV=dev: admins see <strong>Reset</strong> on leads with history. It deletes the lead's emails, replies, meetings and nurture so you can test again from the start.</span>
+        </div>
+      )}
+      <LeadBrowser dev={dev} />
       <EnrollById />
     </div>
   )

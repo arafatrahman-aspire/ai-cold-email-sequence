@@ -26,6 +26,7 @@ export default function Performance({ campaignId, title = 'Performance' }) {
   useAutoRefresh(load, [days, campaignId])
   const missing = error?.message?.includes('cold_overview')
   const t = data?.totals
+  const mo = data?.meeting_outcomes
 
   return (
     <section className={`stack perf ${busy && data ? 'is-loading' : ''}`} aria-label={title}>
@@ -49,7 +50,8 @@ export default function Performance({ campaignId, title = 'Performance' }) {
             <Kpi label="Emails sent" value={formatNumber(t.sent)} note={`to ${formatNumber(t.leads)} lead${t.leads === 1 ? '' : 's'}`} />
             <Kpi label="Reply rate" value={rate(t.replied, t.sent)} note={`${formatNumber(t.replied)} replies`} />
             <Kpi label="Interested" value={formatNumber(t.interested)} note={`${rate(t.interested, t.replied)} of replies`} />
-            <Kpi label="Meetings" value={formatNumber(t.meetings)} note={`${rate(t.meetings, t.replied)} of replies`} />
+            <Kpi label="Meetings" value={formatNumber(t.meetings)}
+              note={mo && mo.held + mo.no_show ? `${rate(mo.held, mo.held + mo.no_show)} showed up` : `${rate(t.meetings, t.replied)} of replies`} />
             <Kpi label="Bounce rate" value={rate(t.bounced, t.sent)} tone={t.sent && t.bounced / t.sent > 0.05 ? 'bad' : null}
               note={`${formatNumber(t.invalid)} address${t.invalid === 1 ? '' : 'es'} do not exist`} />
             <Kpi label="Spam complaints" value={formatNumber(t.spam)} tone={t.spam ? 'bad' : null} note={`${formatNumber(t.unsubscribed)} unsubscribed`} />
@@ -72,8 +74,7 @@ export default function Performance({ campaignId, title = 'Performance' }) {
               </div>
             </Card>
           </div>
-          <div className="perf-grid">
-            <Card title="Each email of the sequence" subtitle="Which email gets replies. A reply counts for the last email before it.">
+          <Card title="Each email of the sequence" subtitle="Which email gets replies. A reply counts for the last email before it.">
               {data.by_step.length ? (
                 <div className="table-wrap">
                   <table className="data-table">
@@ -93,7 +94,25 @@ export default function Performance({ campaignId, title = 'Performance' }) {
                   </table>
                 </div>
               ) : <p className="muted">Nothing sent in this period.</p>}
-            </Card>
+          </Card>
+          <div className="perf-grid">
+            {mo && (
+              <Card title="Meetings and no-shows" subtitle="Meetings that took place in this period. Mark each one on the Meetings page.">
+                <dl className="mtg-stats">
+                  <div><dt>Took place</dt><dd>{formatNumber(mo.took_place)}</dd></div>
+                  <div><dt>Held</dt><dd>{formatNumber(mo.held)}</dd></div>
+                  <div><dt>No-show</dt><dd className={mo.no_show ? 'is-bad' : ''}>{formatNumber(mo.no_show)}</dd></div>
+                  <div><dt>Show rate</dt><dd>{rate(mo.held, mo.held + mo.no_show)}</dd></div>
+                  <div><dt>Reschedule emails sent</dt><dd>{formatNumber(mo.followups_sent)}</dd></div>
+                  <div><dt>No-shows booked again</dt><dd>{formatNumber(mo.rebooked)}{mo.no_show ? <small> ({rate(mo.rebooked, mo.no_show)})</small> : null}</dd></div>
+                </dl>
+                {mo.unmarked > 0 && (
+                  <p className="muted">
+                    {formatNumber(mo.unmarked)} meeting{mo.unmarked === 1 ? ' is' : 's are'} not marked yet. <a href="#replies/meetings">Mark them</a>
+                  </p>
+                )}
+              </Card>
+            )}
             <Card title="Where the leads are now">
               <ul className="status-list">
                 {Object.entries(data.lead_statuses || {}).sort((a, b) => b[1] - a[1]).map(([status, n]) => {

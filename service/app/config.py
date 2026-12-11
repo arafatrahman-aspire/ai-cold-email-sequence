@@ -52,6 +52,12 @@ class Settings(BaseSettings):
     omniroute_model: str = "gpt-4o"
     omniroute_fallback_model: str = "claude-sonnet-5"
 
+    # --- Web research (app/search.py, app/research.py) ---------------------
+    # SerpAPI finds pages; the LLM above reads them. Empty: no research.
+    serpapi_api_key: str = ""
+    serpapi_base_url: str = "https://serpapi.com"
+    serpapi_timeout_seconds: float = 30.0
+
     llm_timeout_seconds: float = 90.0
     llm_temperature: float = 0.7
     # Output cap per LLM call. A 4-email sequence needs ~1-2k tokens; without

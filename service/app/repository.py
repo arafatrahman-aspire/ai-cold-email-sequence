@@ -84,6 +84,12 @@ async def remove_from_sequence(lead_id: str, reason: str) -> str:
     return str(await db.rpc("remove_from_sequence", p_lead_id=lead_id, p_reason=reason))
 
 
+async def dev_reset_lead(lead_id: str) -> dict[str, Any]:
+    """APP_ENV=dev only: wipe one lead's cold, reply and nurture history
+    (0025_dev_reset.sql). {"outcome": "reset" | "busy", counts...}"""
+    return dict(await db.rpc("dev_reset_lead", p_lead_id=lead_id) or {})
+
+
 async def lead_emails(lead_id: str) -> list[dict[str, Any]]:
     """The lead's current sequence, sent emails included (0013_cold_email_edit.sql)."""
     return await db.rows("lead_emails", p_lead_id=lead_id)
@@ -785,3 +791,59 @@ async def campaign_lead_list(campaign_id: str, search: Optional[str] = None, lim
     rows = await db.rows("campaign_lead_list", p_id=campaign_id, p_search=search, p_limit=limit, p_offset=offset)
     total = int(rows[0]["total"]) if rows else 0
     return [{k: v for k, v in r.items() if k != "total"} for r in rows], total
+
+
+# --- research and meeting outcomes (0024) ----------------------------------------
+
+async def campaign_set_insights(campaign_id: str, insights: Optional[dict], status: str,
+                                error: Optional[str] = None) -> bool:
+    """Store a campaign's AI insights. status 'researching' claims the
+    campaign (False when it is being researched already)."""
+    return bool(await db.rpc("campaign_set_insights", p_id=campaign_id, p_insights=insights,
+                             p_status=status, p_error=error))
+
+
+async def company_research_get(key: str, max_age) -> Optional[dict[str, Any]]:
+    return await db.rpc("company_research_get", p_key=key, p_max_age=f"{int(max_age.total_seconds())} seconds")
+
+
+async def company_research_save(key: str, company: Optional[str], domain: Optional[str],
+                                signals: list, sources: list, status: str) -> None:
+    await db.rpc("company_research_save", p_key=key, p_company=company, p_domain=domain,
+                 p_signals=signals, p_sources=sources, p_status=status)
+
+
+async def set_lead_research(lead_id: str, research: dict) -> None:
+    try:
+        await db.rpc("set_lead_research", p_lead_id=lead_id, p_research=research)
+    except db.DatabaseError as exc:
+        if not _not_installed(exc):
+            raise
+
+
+async def lead_research(lead_id: str) -> Optional[dict[str, Any]]:
+    """What was found about the lead's company for email 1. None before 0024."""
+    try:
+        return await db.rpc("lead_research", p_lead_id=lead_id)
+    except db.DatabaseError as exc:
+        if _not_installed(exc):
+            return None
+        raise
+
+
+async def set_meeting_outcome(meeting_id: str, outcome: Optional[str], user: str) -> bool:
+    return bool(await db.rpc("set_meeting_outcome", p_id=meeting_id, p_outcome=outcome, p_user=user))
+
+
+async def meetings_noshow_due(grace_minutes: int) -> list[dict[str, Any]]:
+    """No-shows waiting for their reschedule email. Empty before 0024."""
+    try:
+        return await db.rows("meetings_noshow_due", p_grace=f"{max(0, int(grace_minutes))} minutes")
+    except db.DatabaseError as exc:
+        if _not_installed(exc):
+            return []
+        raise
+
+
+async def mark_noshow_followup(meeting_id: str, sent: bool) -> bool:
+    return bool(await db.rpc("mark_noshow_followup", p_id=meeting_id, p_sent=sent))

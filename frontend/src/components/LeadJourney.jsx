@@ -5,6 +5,7 @@ import {
   NURTURE_STATUS, TEMPERATURES, TRIAGE_STATUS, relativeTime, shortDateTime,
 } from '../labels.js'
 import { Badge, Card, ErrorNote, Spinner, useAction } from './ui.jsx'
+import { CompanyNews } from './CampaignInsights.jsx'
 
 // Link to a lead's journey page from anywhere a lead is shown.
 export const journeyHref = (leadId) => `#lead/${leadId}`
@@ -249,6 +250,7 @@ export default function LeadJourney({ leadId }) {
         </Card>
       )}
 
+      {data?.research && <Card><CompanyNews research={data.research} /></Card>}
       {data?.engagement && <Engagement events={data.engagement} />}
 
       {data && (

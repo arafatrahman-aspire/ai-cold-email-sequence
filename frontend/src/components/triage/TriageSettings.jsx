@@ -12,7 +12,7 @@ const DEFAULTS = {
   not_now_days: 60,
   ooo_default_days: 7,
   context_messages: 4,
-  meeting: { slots_to_offer: 2, days_ahead: 7, min_notice_hours: 12, reminder_hours: 24 },
+  meeting: { slots_to_offer: 2, days_ahead: 7, min_notice_hours: 12, reminder_hours: 24, noshow_email: true, noshow_grace_minutes: 10 },
 }
 
 const isInt = (n, lo, hi) => Number.isInteger(n) && n >= lo && n <= hi
@@ -204,6 +204,12 @@ export default function TriageSettings() {
           <Row label="Reminder email" error={errors.reminder}
             description="A short reminder with the join link goes this long before each booked meeting, in the lead's time. 0: no reminders. Leads can reply with a new time and the meeting is moved.">
             <NumberInput value={draft.meeting.reminder_hours} min={0} max={72} suffix="hours before" onChange={(v) => setMeeting({ reminder_hours: v })} />
+          </Row>
+          <Row label="No-show email"
+            description={draft.meeting.noshow_email !== false
+              ? 'When you mark a meeting as a no-show (Meetings page), the lead gets a friendly email with the booking link, a few minutes later so a wrong click can be undone. Not sent if they have booked again.'
+              : 'Off: marking a no-show only counts it in the statistics.'}>
+            <Toggle label="No-show email" checked={draft.meeting.noshow_email !== false} onChange={(v) => setMeeting({ noshow_email: v })} />
           </Row>
         </div>
       </Card>

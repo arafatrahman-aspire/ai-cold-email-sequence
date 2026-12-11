@@ -739,6 +739,71 @@ async def test_lead_browser_enroll_and_remove(database):
 
 
 @pytest.mark.anyio
+async def test_dev_reset_wipes_a_leads_history(database):
+    """0025: APP_ENV=dev "Reset" makes a lead fresh: cold sequence, replies,
+    answers, meetings, nurture, engagement and suppression all go; our own DNC
+    is undone; the shared lead and other leads are untouched."""
+    from app import repository as repo
+
+    pg = database
+    inbox_id = await _seed(pg)
+    lead = str(await pg.fetchval("select id from public.leads where lead_id='L-1'"))
+    other = str(await pg.fetchval("select id from public.leads where lead_id='L-5'"))
+    now = datetime.now(timezone.utc)
+    for ref, who in (("L-1", lead), ("L-5", other)):
+        assert (await repo.enroll_lead(ref, CONTACTABLE, True))[0] == "enrolled"
+        await repo.store_sequence(who, "ciso", "keyword", "g", "m",
+                                  [{"step_number": 1, "subject": "s", "body": "b"}], [now + timedelta(hours=1)])
+    await repo.record_inbox_event(inbox_id, lead, "reply", "ciso@example.com", "o@x",
+                                  "Re: s", "<r1@x>", None, "stop", now)
+    # A stray reply from the same address that was never matched to the lead.
+    await repo.record_inbox_event(inbox_id, None, "unknown", "CISO@example.com", "o@x",
+                                  "hello", "<r2@x>", None, "hi", now)
+    [ev] = [e for e in await repo.list_inbox_events(["reply"], 5) if str(e["lead_id"]) == lead]
+    await repo.create_draft(ev["id"], lead, inbox_id, "objection_reply", "ciso@example.com",
+                            "Re: s", "b", [], None, [], None)
+    await pg.execute("""insert into cold_email.meetings (lead_id, provider, external_id, start_at, attendee_email)
+                        values ($1::uuid, 'fake', 'm1', now() + interval '1 day', 'ciso@example.com')""", lead)
+    nid = await pg.fetchval("""insert into cold_email.nurture_enrollments (lead_id, email, persona, temperature, status, started_at)
+                               values ($1::uuid, 'ciso@example.com', 'ciso', 'warm', 'exited', now()) returning id""", lead)
+    await pg.execute("insert into cold_email.nurture_events (enrollment_id, kind) values ($1, 'enrolled')", nid)
+    await pg.execute("""insert into cold_email.email_events (message_id, email, lead_id, source, event, at)
+                        values ('<m@x>', 'ciso@example.com', $1::uuid, 'cold', 'opened', now())""", lead)
+    await repo.suppress("ciso@example.com", "unsubscribed")
+    await repo.suppress("auto@example.com", "unsubscribed")
+    await pg.execute("update public.leads set status='DNC' where lead_id in ('L-1', 'L-5')")
+
+    # Busy while a worker drafts.
+    await pg.execute("update cold_email.enrollments set status='processing' where lead_id=$1::uuid", lead)
+    assert (await repo.dev_reset_lead(lead))["outcome"] == "busy"
+    await pg.execute("update cold_email.enrollments set status='sequence_ready' where lead_id=$1::uuid", lead)
+
+    r = await repo.dev_reset_lead(lead)
+    assert r["outcome"] == "reset"
+    assert (r["cold_enrollment"], r["cold_emails"], r["replies"], r["answers"], r["meetings"],
+            r["nurture_enrollments"], r["engagement_events"]) == (1, 1, 1, 1, 1, 1, 1)
+    assert (r["unmatched_records"], r["unsuppressed"], r["dnc_cleared"]) == (1, 1, True)
+    for table in ("enrollments", "emails", "reply_drafts", "meetings", "nurture_enrollments", "email_events"):
+        assert await pg.fetchval(f"select count(*) from cold_email.{table} where lead_id=$1::uuid", lead) == 0
+    assert await pg.fetchval("select count(*) from cold_email.inbox_events where lower(from_email)='ciso@example.com'") == 0
+    assert await pg.fetchval("select count(*) from cold_email.suppression_list where email='ciso@example.com'") == 0
+    assert await pg.fetchval("select status from public.leads where lead_id='L-1'") == "New"
+    # The other lead is untouched.
+    assert await pg.fetchval("select count(*) from cold_email.emails where lead_id=$1::uuid", other) == 1
+    assert await pg.fetchval("select count(*) from cold_email.suppression_list where email='auto@example.com'") == 1
+    assert await pg.fetchval("select status from public.leads where lead_id='L-5'") == "DNC"
+
+    # Fresh: it can be enrolled again; a reset of a lead with no history is harmless.
+    assert (await repo.enroll_lead("L-1", CONTACTABLE, True))[0] == "enrolled"
+    assert (await repo.dev_reset_lead(str(await pg.fetchval("select id from public.leads where lead_id='L-6'"))))[
+        "outcome"] == "reset"
+    # A DNC nobody here recorded stays.
+    sam = str(await pg.fetchval("select id from public.leads where lead_id='L-2'"))
+    assert (await repo.dev_reset_lead(sam))["dnc_cleared"] is False
+    assert await pg.fetchval("select status from public.leads where lead_id='L-2'") == "DNC"
+
+
+@pytest.mark.anyio
 async def test_view_and_edit_drafted_emails(database):
     """The Enroll page's Emails panel: the current sequence in step order, and
     edits only while an email is still waiting to be sent."""
@@ -1070,3 +1135,35 @@ async def test_cold_overview_and_campaign_leads(database):
     assert [s["step"] for s in one["by_step"]] == [1]
     leads, total = await repo.campaign_lead_list(cid)
     assert total == 1 and leads[0]["emails_sent"] == 1 and leads[0]["last_reply_at"] is not None
+
+
+@pytest.mark.anyio
+async def test_research_and_meeting_outcomes(database):
+    """0024: campaign insights, company research cache, no-show follow-up."""
+    from app import repository as repo
+
+    pg = database
+    await _seed(pg)
+    cid = await repo.campaign_save(None, "Banks BD", {}, {}, False, "me@x")
+    assert await repo.campaign_set_insights(cid, None, "researching")
+    assert not await repo.campaign_set_insights(cid, None, "researching")
+    await repo.campaign_set_insights(cid, {"pain_points": ["audit evidence"]}, "ready")
+    c = await repo.campaign_get(cid)
+    assert (c["insights_status"], c["insights"]["pain_points"]) == ("ready", ["audit evidence"])
+
+    await repo.company_research_save("Padma.com", "Padma", "padma.com", [{"kind": "funding"}], [], "ok")
+    assert (await repo.company_research_get("padma.com", timedelta(days=14)))["signals"] == [{"kind": "funding"}]
+    assert await repo.company_research_get("padma.com", timedelta(seconds=0)) is None
+
+    assert (await repo.campaign_enroll(cid, "L-7", CONTACTABLE, True))[0] == "enrolled"
+    l7 = str(await pg.fetchval("select id from public.leads where lead_id='L-7'"))
+    mid = str(await pg.fetchval(
+        "insert into cold_email.meetings (lead_id, provider, external_id, start_at, attendee_email)"
+        " values ($1::uuid, 'fake', 'm1', now() - interval '1 hour', 'dhaka@example.com') returning id", l7))
+    assert await repo.set_meeting_outcome(mid, "no_show", "me@x")
+    assert [str(m["id"]) for m in await repo.meetings_noshow_due(0)] == [mid]
+    assert await repo.meetings_noshow_due(10) == []
+    assert await repo.mark_noshow_followup(mid, True)
+    assert not await repo.mark_noshow_followup(mid, True)
+    stats = await repo.cold_overview(datetime.now(timezone.utc) - timedelta(days=7), cid)
+    assert stats["meeting_outcomes"]["no_show"] == 1 and stats["meeting_outcomes"]["followups_sent"] == 1

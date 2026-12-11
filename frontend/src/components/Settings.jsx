@@ -36,6 +36,7 @@ const DEFAULTS = {
   contactable_lead_statuses: ['New', 'No Answer', 'Busy', 'Call Later', 'In Progress'],
   skip_if_in_email_nurture: true,
   deliverability: { auto_pause: true, window_days: 14, min_sent: 20, max_bounce_rate: 0.05, max_spam_rate: 0.003 },
+  research: { company_news: true, cache_days: 14, max_age_months: 12 },
 }
 // Only these are edited (and saved) here; other settings have their own pages.
 const KEYS = Object.keys(DEFAULTS)
@@ -84,6 +85,9 @@ const fromDraft = (draft) => ({
 
 function validate(d) {
   const e = {}
+  const rs = d.research
+  if (rs && !(Number.isInteger(Number(rs.cache_days)) && rs.cache_days >= 1 && rs.cache_days <= 180)) e.research_cache = 'Use 1 to 180 days.'
+  if (rs && !(Number.isInteger(Number(rs.max_age_months)) && rs.max_age_months >= 1 && rs.max_age_months <= 36)) e.research_age = 'Use 1 to 36 months.'
   const bh = d.business_hours
   if (!(bh.start_hour < bh.end_hour)) e.business_hours = 'The end time must be after the start time.'
   else if (!bh.weekdays?.length) e.business_hours = 'Pick at least one work day.'
@@ -176,6 +180,7 @@ export default function Settings() {
       if (KEYS.includes(s.key) || s.key === 'sequence_enabled') values[s.key] = s.value
     }
     values.deliverability = { ...DEFAULTS.deliverability, ...(values.deliverability || {}) }
+    values.research = { ...DEFAULTS.research, ...(values.research || {}) }
     setOriginal(values)
     setDraft(toDraft(values))
   })
@@ -384,6 +389,24 @@ export default function Settings() {
       </Section>
 
       <Section id="set-ai" title="AI drafting" subtitle="Quality checks each drafted email must pass before it can be sent.">
+        <Row label="Look up company news before email 1"
+          description={draft.research.company_news
+            ? 'A Google search (SerpAPI, needs SERPAPI_API_KEY; the AI model reads the results) looks for recent news about the lead’s company or sector: a breach in the sector, a new regulation, a security hire, funding, an audit. Email 1 may mention one item; only items that point at a real search result (and, for company news, name the company) are used. Shown on the lead’s page.'
+            : 'Off: email 1 is written from the campaign and the lead’s title only.'}>
+          <Toggle label="Look up company news before email 1" checked={draft.research.company_news === true}
+            onChange={(v) => set('research')({ ...draft.research, company_news: v })} />
+        </Row>
+        {draft.research.company_news && (
+          <Row label="News search" error={errors.research_cache || errors.research_age}
+            description="Leads at the same company share one search for this long. Older news is ignored (regulations count for three times as long).">
+            <div className="hours">
+              <span className="muted">reuse for</span>
+              <NumberInput value={draft.research.cache_days} min={1} max={180} width={80} suffix="days," onChange={(v) => set('research')({ ...draft.research, cache_days: v })} />
+              <span className="muted">news from the last</span>
+              <NumberInput value={draft.research.max_age_months} min={1} max={36} width={80} suffix="months" onChange={(v) => set('research')({ ...draft.research, max_age_months: v })} />
+            </div>
+          </Row>
+        )}
         <Row
           label="Email length"
           description={`About ${words(draft.llm_min_body_chars)}–${words(draft.llm_max_body_chars)} words. Emails outside this range are rewritten, then flagged for review. Short emails get more replies.`}

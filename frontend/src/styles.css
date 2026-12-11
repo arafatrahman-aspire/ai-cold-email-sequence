@@ -1126,3 +1126,31 @@ tr.is-link:hover .row-open { transform: translateX(3px); color: var(--accent); }
 .inbox-chips .chip { padding: 3px 10px; font-size: 13px; gap: 6px; }
 .inbox-chips .chip-count { padding: 0 6px; font-size: 11.5px; }
 .stack > .review-search { flex: none; max-width: 560px; }
+
+/* --- AI insights, company news, meeting outcomes ------------------------------ */
+.insights-summary { margin: 0; font-size: 15px; line-height: 1.6; color: var(--ink); max-width: 860px; }
+.insights-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.insights-block { padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.insights-block h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--ink); }
+.insights-block ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+.insights-sources summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.insights-sources ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.insights-meta { margin: 0; font-size: 12.5px; }
+.research-wait { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border: 1px dashed var(--border); border-radius: var(--radius); }
+.research-wait p { margin: 4px 0 0; }
+.company-news { display: flex; flex-direction: column; gap: 8px; }
+.company-news-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.company-news-head .muted { font-size: 12.5px; }
+.company-news ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.company-news li { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; font-size: 14px; }
+.company-news li .muted { font-size: 12.5px; }
+.company-news p { margin: 0; }
+.outcome-btns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.mtg-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 0 0 8px; }
+.mtg-stats div { display: flex; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border); font-size: 14px; }
+.mtg-stats dt { color: var(--ink-2); }
+.mtg-stats dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mtg-stats dd small { font-weight: 400; color: var(--muted); }
+.mtg-stats dd.is-bad { color: var(--critical-ink); }
+.card-actions .toolbar-actions { flex-wrap: nowrap; }
+.card-actions { flex: none; }

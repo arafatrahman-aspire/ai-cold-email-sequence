@@ -49,7 +49,8 @@ Hard rules:
 - Write as a human sales rep, not a marketer. No hype, no buzzwords, no exclamation marks.
 - Never invent facts about the prospect's company: no fabricated metrics, breaches,
   headcounts, customers, funding, news events or named colleagues. You only know
-  what is given to you below.
+  what is given to you below (a "Recent news" section, when there is one, was
+  found by a web search and may be mentioned as written).
 - Each email is plain text, 60-130 words, and asks for exactly one thing.
 - Lay every body out like a real email: 2-3 short paragraphs of 1-3 sentences,
   separated by a blank line ("\n\n"). Never one block of text.
@@ -131,6 +132,48 @@ def resources_section(resources: list[dict] | None) -> str:
             + "\n".join(lines) + "\n")
 
 
+def insights_section(insights: dict | None) -> str:
+    """What research found about the campaign's market (pain points, triggers,
+    regulations, objections): background for choosing and framing the pain."""
+    if not insights:
+        return ""
+    labels = (("pain_points", "Pain points in this market"),
+              ("buying_triggers", "What makes them buy now"),
+              ("regulations", "Regulations that apply (you may name one if it fits the reader)"),
+              ("objections", "Likely objections (pre-empt one lightly if natural; never argue)"),
+              ("angles", "Opening ideas"))
+    parts = []
+    if (summary := str(insights.get("summary") or "").strip()):
+        parts.append(summary)
+    for key, label in labels:
+        if items := _lines(insights.get(key))[:8]:
+            parts.append(f"{label}:\n" + "\n".join(f"- {i}" for i in items))
+    if not parts:
+        return ""
+    return ("Research on this campaign's market (from a web search, checked by our team). "
+            "Use it to pick the pain that fits this reader and to sound like you know their "
+            "world. It describes the market, not this prospect: never state it as a fact "
+            "about their company:\n" + "\n\n".join(parts) + "\n")
+
+
+def signals_section(signals: list[dict] | None) -> str:
+    """Recent news found about the prospect's company or sector before email 1."""
+    rows = [s for s in (signals or []) if str(s.get("headline") or "").strip()][:4]
+    if not rows:
+        return ""
+    lines = []
+    for s in rows:
+        about = "their sector" if s.get("about") == "sector" else "their company"
+        use = f" Idea: {s['use']}" if s.get("use") else ""
+        lines.append(f"- [{s.get('kind')}, about {about}, {s.get('date')}, {s.get('source_title')}] "
+                     f"{s['headline']}{use}")
+    return ("Recent news (found by a web search with its source). Email 1 may open with "
+            "ONE of these if it is a natural reason to write; mention it briefly and "
+            "factually, as written (\"I saw that ...\"). Never say or imply the prospect "
+            "was breached or is at fault, never name other victims, and do not mention it "
+            "again in later emails. If none fits, ignore them:\n" + "\n".join(lines) + "\n")
+
+
 def build_user_prompt(
     persona: str,
     lead: dict,
@@ -160,7 +203,9 @@ How to approach this reader:
 
 {SEQUENCE_SHAPE.format(step_count=step_count)}
 {playbook_section(lead.get("playbook"))}
+{insights_section(lead.get("insights"))}
 {resources_section(lead.get("resources"))}
+{signals_section(lead.get("signals"))}
 Address the reader by first name in email 1 only. Use "{company}" naturally at
 most once per email. Everything you know about this prospect is listed above —
 do not assert anything beyond it.

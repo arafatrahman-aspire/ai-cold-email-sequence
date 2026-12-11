@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../../api.js'
 import { formatNumber, relativeTime, shortDateTime } from '../../labels.js'
 import { StatTile } from '../Dashboard.jsx'
-import { Badge, Card, ErrorNote, Spinner, useAction } from '../ui.jsx'
+import { Badge, Card, ErrorNote, Spinner, toast, useAction } from '../ui.jsx'
 import { LeadLink } from '../LeadJourney.jsx'
 
 const SOURCE = {
@@ -10,14 +10,53 @@ const SOURCE = {
   link: 'Through the booking link',
 }
 
+const isPast = (m) => new Date(m.start_at) <= new Date()
+
 function MeetingStatus({ m }) {
   if (m.status === 'cancelled') return <Badge tone="neutral">Cancelled</Badge>
-  if (new Date(m.start_at) <= new Date()) return <Badge tone="neutral">Past</Badge>
+  if (isPast(m)) {
+    if (m.outcome === 'held') return <Badge tone="good">Held</Badge>
+    if (m.outcome === 'no_show') {
+      return (
+        <>
+          <Badge tone="warning">No-show</Badge>
+          <div className="muted">
+            {m.rebooked ? 'Booked again' : m.followup_sent_at ? `Reschedule email sent ${relativeTime(m.followup_sent_at)}` : 'Reschedule email goes out shortly'}
+          </div>
+        </>
+      )
+    }
+    return <Badge tone="neutral">Past, not marked</Badge>
+  }
   if (m.status === 'pending') return <Badge tone="warning">Awaiting your confirmation</Badge>
   return <Badge tone="good">Upcoming</Badge>
 }
 
-function MeetingRow({ m }) {
+// "Did they show up?" for a meeting that has started. No-show sends the
+// reschedule email after a few minutes; until then it can be undone.
+function Outcome({ m, onChanged }) {
+  const [{ busy, error }, mark] = useAction(async (outcome) => {
+    await api.meetingOutcome(m.id, outcome)
+    if (outcome === 'no_show') toast.success('Marked as no-show. The reschedule email goes out in about 10 minutes.')
+    await onChanged()
+  })
+  if (m.status === 'cancelled' || !isPast(m)) return null
+  if (m.outcome) {
+    const locked = m.followup_sent_at
+    return locked ? null : (
+      <button type="button" className="link-btn" disabled={busy} onClick={() => mark(null)}>Undo</button>
+    )
+  }
+  return (
+    <div className="outcome-btns">
+      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => mark('held')}>Showed up</button>
+      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => mark('no_show')}>No-show</button>
+      {error && <span className="field-error">{error.message}</span>}
+    </div>
+  )
+}
+
+function MeetingRow({ m, onChanged }) {
   return (
     <tr>
       <td>
@@ -37,8 +76,9 @@ function MeetingRow({ m }) {
         <MeetingStatus m={m} />
         <div className="muted">{SOURCE[m.source] || m.source}</div>
       </td>
+      <td><Outcome m={m} onChanged={onChanged} /></td>
       <td>
-        {m.meeting_url && m.status !== 'cancelled' ? (
+        {m.meeting_url && m.status !== 'cancelled' && !isPast(m) ? (
           <a href={m.meeting_url} target="_blank" rel="noreferrer">Join link ↗</a>
         ) : (
           <span className="muted">—</span>
@@ -81,8 +121,10 @@ function SyncNote({ sync, calendar }) {
 export function Meetings() {
   const [data, setData] = useState(null)
   const [{ busy, error }, load] = useAction(async () => {
-    const [m, s, c] = await Promise.all([api.meetings(), api.triageStats(), api.calendarStatus().catch(() => null)])
-    setData({ meetings: m.meetings || [], offers: m.open_offers || [], sync: m.sync, stats: s, calendar: c })
+    const [m, s, c, o] = await Promise.all([api.meetings(), api.triageStats(), api.calendarStatus().catch(() => null),
+      api.statsOverview(90).catch(() => null)])
+    setData({ meetings: m.meetings || [], offers: m.open_offers || [], sync: m.sync, stats: s, calendar: c,
+      outcomes: o?.meeting_outcomes || null })
   })
   const [{ busy: syncing, error: syncError }, sync] = useAction(async () => {
     await api.syncCalendar()
@@ -96,6 +138,10 @@ export function Meetings() {
   const stats = data?.stats
   const rate = stats?.reply_to_meeting_rate
   const active = data ? data.meetings.filter((m) => m.status !== 'cancelled') : []
+  const o = data?.outcomes
+  // Meetings of the last two weeks that have taken place and are not marked.
+  const unmarked = active.filter((m) => isPast(m) && !m.outcome && 'outcome' in m
+    && Date.now() - new Date(m.start_at) < 14 * 864e5)
   return (
     <div className="stack">
       <div className="toolbar">
@@ -118,23 +164,37 @@ export function Meetings() {
       <ErrorNote error={error?.status === 0 ? null : error} onRetry={load} />
       <ErrorNote error={syncError} />
       {data && <SyncNote sync={data.sync} calendar={data.calendar} />}
-      <div className="stats stats-3">
+      <div className="stats stats-4">
         <StatTile label="Reply → meeting rate" value={stats ? (rate == null ? '—' : `${Math.round(rate * 100)}%`) : null}
           note={stats && `${formatNumber(stats.meeting_leads)} of ${formatNumber(stats.replied_leads)} who replied`} />
-        <StatTile label="Upcoming" value={stats?.meetings_upcoming} />
-        <StatTile label="Booked in total" value={data ? active.length : null}
-          note={data && `${formatNumber(active.filter((m) => m.source === 'link').length)} through the link`} />
+        <StatTile label="Upcoming" value={stats?.meetings_upcoming}
+          note={data && `${formatNumber(active.length)} booked in total, ${formatNumber(active.filter((m) => m.source === 'link').length)} through the link`} />
+        <StatTile label="Show rate (90 days)"
+          value={o ? (o.held + o.no_show ? `${Math.round((o.held / (o.held + o.no_show)) * 100)}%` : '—') : null}
+          note={o && `${formatNumber(o.held)} held · ${formatNumber(o.no_show)} no-show${o.no_show === 1 ? '' : 's'}${o.unmarked ? ` · ${formatNumber(o.unmarked)} not marked` : ''}`} />
+        <StatTile label="No-shows booked again" value={o ? (o.no_show ? `${formatNumber(o.rebooked)} of ${formatNumber(o.no_show)}` : '—') : null}
+          note={o && `${formatNumber(o.followups_sent)} reschedule email${o.followups_sent === 1 ? '' : 's'} sent`} />
       </div>
+      {unmarked.length > 0 && (
+        <Card title="Did they show up?" subtitle="Mark each meeting that has taken place. A no-show gets a friendly email offering a new time (Settings → Meetings), and it all feeds the show-rate statistics.">
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>When (your time)</th><th>With</th><th>Status</th><th>Outcome</th><th>Link</th></tr></thead>
+              <tbody>{unmarked.map((m) => <MeetingRow key={m.id} m={m} onChanged={load} />)}</tbody>
+            </table>
+          </div>
+        </Card>
+      )}
       {data && (
         <Card title="Booked">
           {data.meetings.length ? (
             <div className="table-wrap">
               <table>
                 <thead>
-                  <tr><th>When (your time)</th><th>With</th><th>Status</th><th>Link</th></tr>
+                  <tr><th>When (your time)</th><th>With</th><th>Status</th><th>Outcome</th><th>Link</th></tr>
                 </thead>
                 <tbody>
-                  {data.meetings.map((m) => <MeetingRow key={m.id} m={m} />)}
+                  {data.meetings.map((m) => <MeetingRow key={m.id} m={m} onChanged={load} />)}
                 </tbody>
               </table>
             </div>

@@ -161,6 +161,8 @@ def start() -> AsyncIOScheduler:
     # The day-before meeting reminder, and what Brevo saw happen to our emails.
     for job_id, fn, seconds in (
         ("reminders", reminders.run_once, s.reminder_interval_seconds),
+        # Reschedule emails for meetings marked "no-show".
+        ("noshows", reminders.noshow_once, min(300, s.reminder_interval_seconds)),
         # Brevo events, then campaign health (auto-pause, alerts).
         ("engagement", deliverability.tick, s.engagement_interval_seconds),
     ):

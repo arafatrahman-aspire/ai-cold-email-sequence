@@ -21,7 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
-from app import campaigns, db, deliverability, regions, repository as repo, settings_store
+from app import campaigns, db, deliverability, regions, repository as repo, research, settings_store
 from app.auth import SessionAuth, is_admin, read_auth_config
 from app.config import get_settings
 from app.graph.build import generate_sequence
@@ -29,6 +29,7 @@ from app.graph.draft import rewrite_email
 from app.graph.persona import keyword_persona
 from app.graph.validate import check_email
 from app.llm.factory import close_gateway
+from app.search import close_search
 from app.mail.base import Inbox, IncomingMessage, MailError, OutgoingMessage
 from app.mail.factory import close_transports, get_sender
 from app.calendar.base import CalendarError
@@ -61,6 +62,7 @@ async def lifespan(app: FastAPI):
     finally:
         scheduler.shutdown()
         await close_gateway()
+        await close_search()
         await close_transports()
         await close_calendar()
         await session_auth.close()
@@ -313,6 +315,20 @@ async def remove_from_sequence(request: RemoveRequest, user: dict = Depends(requ
         outcome = await repo.remove_from_sequence(str(lead_id), f"removed from the sequence by {who}")
         results.append({"lead_id": str(lead_id), "outcome": outcome})
     return {"removed": sum(r["outcome"] == "removed" for r in results), "results": results}
+
+
+@app.post("/dev/leads/{lead_id}/reset")
+async def dev_reset_lead(lead_id: UUID, user: dict = Depends(require_admin)) -> dict:
+    """Testing only (APP_ENV=dev): forget everything about one lead (cold
+    emails, replies, answers, meetings, nurture, engagement, suppression) so it
+    can be enrolled again as if new. The shared lead record itself stays."""
+    if get_settings().app_env != "dev":
+        raise HTTPException(status_code=403, detail="Reset is only available when APP_ENV=dev")
+    result = await repo.dev_reset_lead(str(lead_id))
+    if result.get("outcome") == "busy":
+        raise HTTPException(status_code=409, detail="a worker is drafting or sending for this lead; try again in a moment")
+    log.warning("dev reset: lead %s wiped by %s: %s", lead_id, user.get("email") or user.get("id"), result)
+    return result
 
 
 @app.get("/enrollments", dependencies=[Depends(require_user)])
@@ -625,6 +641,29 @@ async def _campaign(campaign_id: UUID) -> dict:
     return c
 
 
+# Research runs in the background; keep a reference so the task is not
+# garbage-collected before it finishes.
+_research_tasks: set[asyncio.Task] = set()
+
+
+async def _start_research(campaign_id: str) -> bool:
+    """Start researching a campaign's market. False when web research is not
+    set up or the campaign is being researched already."""
+    if not research.available():
+        return False
+    try:
+        claimed = await repo.campaign_set_insights(campaign_id, None, "researching")
+    except db.DatabaseError as exc:
+        log.warning("campaign research unavailable (run 0024): %s", exc)
+        return False
+    if not claimed:
+        return False
+    task = asyncio.create_task(research.research_campaign(campaign_id, claimed=True))
+    _research_tasks.add(task)
+    task.add_done_callback(_research_tasks.discard)
+    return True
+
+
 @app.get("/campaigns", dependencies=[Depends(require_user)])
 async def list_campaigns() -> dict:
     """Every campaign with its results, and General (leads in no campaign)."""
@@ -640,7 +679,8 @@ async def list_campaigns() -> dict:
     return {"campaigns": [{**c, "results": numbers(str(c["id"]))} for c in rows],
             "general": {"results": numbers(None)},
             "default_step_gaps": await settings_store.step_gaps(),
-            "resource_kinds": list(CAMPAIGN_RESOURCE_KINDS)}
+            "resource_kinds": list(CAMPAIGN_RESOURCE_KINDS),
+            "research_available": research.available()}
 
 
 @app.post("/campaigns")
@@ -653,6 +693,8 @@ async def create_campaign(body: CampaignBody, user: dict = Depends(require_user)
         if "campaigns_name_idx" in str(exc) or "duplicate" in str(exc):
             raise HTTPException(status_code=409, detail="a campaign with this name already exists")
         raise
+    # Research the market from the name, audience and brief (AI insights).
+    await _start_research(cid)
     return await repo.campaign_get(cid)
 
 
@@ -676,6 +718,31 @@ async def update_campaign(campaign_id: UUID, body: CampaignBody, user: dict = De
 async def get_campaign(campaign_id: UUID) -> dict:
     """One campaign (for its own page)."""
     return await _campaign(campaign_id)
+
+
+@app.post("/campaigns/{campaign_id}/research", dependencies=[Depends(require_user)])
+async def campaign_research(campaign_id: UUID) -> dict:
+    """Research the campaign's market again (replaces the current insights)."""
+    await _campaign(campaign_id)
+    if not research.available():
+        raise HTTPException(status_code=409, detail="web research needs SERPAPI_API_KEY in .env")
+    if not await _start_research(str(campaign_id)):
+        raise HTTPException(status_code=409, detail="this campaign is being researched already")
+    return await repo.campaign_get(str(campaign_id))
+
+
+@app.put("/campaigns/{campaign_id}/insights")
+async def campaign_insights_edit(campaign_id: UUID, body: dict, user: dict = Depends(require_user)) -> dict:
+    """A person's edit of the AI insights (summary, pain points, buying
+    triggers, regulations, objections, angles). Sources stay as they were."""
+    c = await _campaign(campaign_id)
+    if c.get("insights_status") == "researching":
+        raise HTTPException(status_code=409, detail="wait until the research has finished")
+    sources = (c.get("insights") or {}).get("sources") or []
+    cleaned = research.clean_insights({**(c.get("insights") or {}), **body, "sources": sources},
+                                      user.get("email") or "someone")
+    await repo.campaign_set_insights(str(campaign_id), cleaned, "ready")
+    return await repo.campaign_get(str(campaign_id))
 
 
 @app.get("/campaigns/{campaign_id}/leads", dependencies=[Depends(require_user)])
@@ -741,11 +808,16 @@ async def campaign_preview(campaign_id: UUID, body: CampaignPreview | None = Non
             raise HTTPException(status_code=409, detail="no lead matches this audience to preview with")
         lead = leads[0]
     ctx = await campaigns.for_campaign(c)
-    lead = {**lead, "id": "preview", "playbook": ctx.playbook, "resources": ctx.resources}
+    lead = {**lead, "id": "preview", "playbook": ctx.playbook, "resources": ctx.resources,
+            "insights": ctx.insights, "industries": ctx.industries}
+    found = await research.company_signals(lead)
+    if found and found["signals"]:
+        lead["signals"] = found["signals"]
     gaps = ctx.step_gaps or await settings_store.step_gaps()
     result = await generate_sequence(lead, step_count=len(gaps))
     return {
         "lead": {k: lead.get(k) for k in ("first_name", "last_name", "email", "job_title", "company")},
+        "research": found,
         "persona": result.get("persona"),
         "status": result.get("status"),
         "validation_errors": result.get("validation_errors") or [],
@@ -950,6 +1022,8 @@ async def lead_journey(lead_id: UUID) -> dict:
     journey["campaign"] = journey["campaigns"][0] if lead_campaigns else None
     # What Brevo saw: delivered, opened, clicked, bounced (newest first).
     journey["engagement"] = await repo.lead_engagement(str(lead_id))
+    # Recent news found about the company before email 1 (0024).
+    journey["research"] = await repo.lead_research(str(lead_id))
     return journey
 
 
@@ -1049,10 +1123,21 @@ async def read_settings() -> dict:
     return {"settings": await settings_store.all_rows()}
 
 
+class ResearchConfig(BaseModel):
+    company_news: bool = True
+    cache_days: int = Field(default=14, ge=1, le=180)
+    max_age_months: int = Field(default=12, ge=1, le=36)
+
+
 @app.put("/settings/{key}", dependencies=[Depends(require_admin)])
 async def write_setting(key: str, update: SettingUpdate) -> dict:
     if key == "deliverability":
         update.value = _deliverability_value(update.value)
+    if key == "research":
+        try:
+            update.value = ResearchConfig.model_validate(update.value).model_dump()
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"research settings: {exc}")
     await settings_store.set_value(key, update.value, update.description)
     return {"key": key, "value": update.value}
 
@@ -1275,6 +1360,40 @@ async def triage_meetings(limit: int = 100) -> dict:
         "open_offers": await repo.open_offers(50),
         "sync": calendar_sync.last_run or None,
     }
+
+
+class MeetingOutcome(BaseModel):
+    # held | no_show | None (not known: undo)
+    outcome: Optional[str] = None
+
+    @field_validator("outcome")
+    @classmethod
+    def _outcome(cls, v: Optional[str]) -> Optional[str]:
+        if v not in (None, "held", "no_show"):
+            raise ValueError("outcome must be held, no_show or null")
+        return v
+
+
+@app.post("/triage/meetings/{meeting_id}/outcome")
+async def meeting_outcome(meeting_id: UUID, body: MeetingOutcome, user: dict = Depends(require_user)) -> dict:
+    """Mark a meeting that has started as held or missed. A no-show gets the
+    reschedule email a few minutes later (Settings -> Meetings), unless the
+    mark is undone first."""
+    try:
+        ok = await repo.set_meeting_outcome(str(meeting_id), body.outcome, user.get("email") or "someone")
+    except db.DatabaseError as exc:
+        if "PGRST202" in str(exc):
+            raise HTTPException(status_code=409, detail="run supabase/migrations/0024_research_and_noshows.sql first")
+        raise
+    if not ok:
+        raise HTTPException(status_code=409, detail="only a meeting that has started (and is not cancelled) can be marked")
+    return {"id": str(meeting_id), "outcome": body.outcome}
+
+
+@app.post("/run/noshows", dependencies=[Depends(require_user)])
+async def run_noshows() -> dict:
+    """Send due no-show reschedule emails now (normally every 5 minutes)."""
+    return {"result": await reminders.noshow_once()}
 
 
 @app.get("/triage/snoozed", dependencies=[Depends(require_user)])
