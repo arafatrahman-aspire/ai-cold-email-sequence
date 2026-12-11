@@ -86,7 +86,7 @@ async def check_fallback_rate(cfg: dict[str, Any]) -> None:
                     f"In the last 24 hours {fallbacks} of {written} nurture emails used the "
                     f"pre-approved fallback instead of an AI draft ({fallbacks / written:.0%}, "
                     f"threshold {threshold:.0%}).\n\nCheck the AI provider (quota, model name) and the "
-                    "check results on recent messages in Email Nurture -> Leads.")
+                    "check results on recent messages on the lead's page (Leads).")
 
 
 async def job_failed(cfg: dict[str, Any], job: str, error: BaseException, times: int = 1) -> None:

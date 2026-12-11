@@ -84,6 +84,29 @@ async def remove_from_sequence(lead_id: str, reason: str) -> str:
     return str(await db.rpc("remove_from_sequence", p_lead_id=lead_id, p_reason=reason))
 
 
+LEAD_STAGES = ("new", "in_sequence", "nurturing", "replied", "meeting", "handed_off", "finished", "dnc")
+
+
+async def lead_directory(search: Optional[str], filters: dict[str, Any], sort: str, limit: int, offset: int,
+                         contactable: list[str], skip_nurture: bool, cooldown_days: int,
+                         blocked_statuses: list[str], skip_external: bool) -> dict[str, Any]:
+    """Every lead with its whole state, filtered (0026_lead_directory.sql).
+    {"leads": [...], "total": n, "stages": {stage: n}, "attention": n}"""
+    return dict(await db.rpc(
+        "lead_directory", p_search=search, p_filters=filters, p_sort=sort, p_limit=limit, p_offset=offset,
+        p_contactable=contactable, p_skip_nurture=skip_nurture, p_cooldown_days=cooldown_days,
+        p_blocked_statuses=blocked_statuses, p_skip_external=skip_external) or {})
+
+
+async def lead_directory_options() -> dict[str, Any]:
+    return dict(await db.rpc("lead_directory_options") or {})
+
+
+async def lead_profile(lead_id: str) -> Optional[dict[str, Any]]:
+    """What the shared tables know about the lead (prospect, company, score)."""
+    return await db.rpc("lead_profile", p_lead_id=lead_id)
+
+
 async def dev_reset_lead(lead_id: str) -> dict[str, Any]:
     """APP_ENV=dev only: wipe one lead's cold, reply and nurture history
     (0025_dev_reset.sql). {"outcome": "reset" | "busy", counts...}"""

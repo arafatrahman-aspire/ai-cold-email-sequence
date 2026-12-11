@@ -739,6 +739,92 @@ async def test_lead_browser_enroll_and_remove(database):
 
 
 @pytest.mark.anyio
+async def test_lead_directory_stages_filters_and_profile(database):
+    """0026: one Leads page. Every lead with its cold, nurture, reply and
+    meeting state, a stage, filters, stage counts and the lead page profile."""
+    from app import repository as repo
+
+    pg = database
+    inbox_id = await _seed(pg)
+    ids = {r["lead_id"]: str(r["id"]) for r in await pg.fetch("select id, lead_id from public.leads")}
+    now = datetime.now(timezone.utc)
+
+    async def directory(filters=None, search=None, sort="activity", limit=50, offset=0):
+        return await repo.lead_directory(search, filters or {}, sort, limit, offset,
+                                         CONTACTABLE, True, 30, ["DNC"], True)
+
+    # L-1: cold sequence, one email sent, then a reply that needs a person.
+    assert (await repo.enroll_lead("L-1", CONTACTABLE, True))[0] == "enrolled"
+    await repo.store_sequence(ids["L-1"], "ciso", "keyword", "g", "m",
+                              [{"step_number": i, "subject": f"s{i}", "body": "b"} for i in (1, 2)],
+                              [now - timedelta(hours=1), now + timedelta(days=3)])
+    await pg.execute("update cold_email.emails set status='sent', sent_at=now() - interval '1 hour'"
+                     " where lead_id=$1::uuid and step_number=1", ids["L-1"])
+    await repo.record_inbox_event(inbox_id, ids["L-1"], "reply", "ciso@example.com", "o@x",
+                                  "Re: s1", "<r@x>", None, "tell me more", now)
+    await pg.execute("update cold_email.inbox_events set category='interested', triage_status='needs_human'")
+    # L-5: in Email Nurture, scored Warm.
+    await pg.execute("insert into public.lead_scores (lead_id, tier) values ('L-5', 'warm'), ('L-6', 'HOT')")
+    await pg.execute("""insert into cold_email.nurture_enrollments (lead_id, email, persona, temperature, status, step, started_at)
+                        values ($1::uuid, 'auto@example.com', 'it', 'warm', 'active', 2, now())""", ids["L-5"])
+    # L-6: a meeting was booked.
+    assert (await repo.enroll_lead("L-6", CONTACTABLE, True))[0] == "enrolled"
+    await pg.execute("""insert into cold_email.meetings (lead_id, provider, external_id, start_at, attendee_email)
+                        values ($1::uuid, 'fake', 'm1', now() + interval '2 days', 'other@example.com')""", ids["L-6"])
+
+    d = await directory()
+    assert d["total"] == 7
+    by = {x["lead_ref"]: x for x in d["leads"]}
+    assert {k: by[k]["stage"] for k in by} == {
+        "L-1": "replied", "L-2": "dnc", "L-3": "new", "L-4": "new", "L-5": "nurturing",
+        "L-6": "meeting", "L-7": "new"}
+    assert d["stages"] == {"replied": 1, "dnc": 1, "new": 3, "nurturing": 1, "meeting": 1}
+    l1 = by["L-1"]
+    assert (l1["cold"]["status"], l1["cold"]["sent"], l1["replies"], l1["last_category"],
+            l1["needs_person"], l1["attention"]) == ("sequence_ready", 1, 1, "interested", 1, True)
+    assert l1["cold"]["next_at"] is not None and l1["last_activity"] is not None
+    assert l1["cold_blocked"] == "already_enrolled"
+    assert (by["L-5"]["nurture"]["status"], by["L-5"]["nurture"]["step"], by["L-5"]["tier"]) == ("active", 2, "Warm")
+    assert by["L-5"]["nurture_blocked"] == "in_nurture"
+    assert by["L-6"]["meetings"] == 1 and by["L-6"]["next_meeting"] is not None
+    assert by["L-4"]["cold_blocked"] == "no_email" and by["L-7"]["cold_blocked"] is None
+    assert by["L-7"]["country"] == "Bangladesh"
+    # Most recent activity first: L-6's meeting was booked after L-1's reply.
+    assert [x["lead_ref"] for x in d["leads"][:2]] == ["L-6", "L-1"]
+
+    async def refs(**kw):
+        return sorted(x["lead_ref"] for x in (await directory(**kw))["leads"])
+
+    assert await refs(filters={"stage": ["new"]}) == ["L-3", "L-4", "L-7"]
+    assert (await directory({"stage": ["new"]}))["stages"]["replied"] == 1   # counts ignore the stage filter
+    assert await refs(filters={"attention": True}) == ["L-1"]
+    assert await refs(filters={"replied": True}) == ["L-1"]
+    assert await refs(filters={"cold": "in_sequence"}) == ["L-1", "L-6"]
+    assert await refs(filters={"cold": "not_enrolled", "nurture": "not_in"}) == ["L-2", "L-3", "L-4", "L-7"]
+    assert await refs(filters={"nurture": "in_nurture"}) == ["L-5"]
+    assert await refs(filters={"tier": ["Hot"]}) == ["L-6"]      # everyone else is Warm (the default)
+    assert await refs(filters={"persona": "ciso"}) == ["L-1"]
+    assert await refs(filters={"country": "Bangladesh"}) == ["L-7"]
+    assert await refs(filters={"source": "webform"}) == ["L-6"]
+    # L-2 DNC, L-3 in the other nurture system, L-4 no email, L-5 in our nurture.
+    assert by["L-5"]["cold_blocked"] == "in_nurture" and by["L-3"]["cold_blocked"] == "in_email_nurture"
+    assert await refs(filters={"ready": "cold"}) == ["L-7"]
+    assert await refs(filters={"active_days": 1}) == ["L-1", "L-6"]
+    assert await refs(search="dhaka") == ["L-7"]
+    page = await directory(sort="name", limit=2, offset=1)
+    assert page["total"] == 7 and len(page["leads"]) == 2
+
+    opts = await repo.lead_directory_options()
+    assert set(opts["sources"]) == {"apollo", "webform"} and opts["countries"] == ["Bangladesh"]
+    assert opts["tiers"] == {"Warm": 6, "Hot": 1}
+
+    prof = await repo.lead_profile(ids["L-7"])
+    assert prof["lead"]["lead_id"] == "L-7" and prof["prospect"]["title"] == "IT Manager"
+    assert "payload" not in prof["prospect"] and "stripe_link" not in prof["lead"]
+    assert await repo.lead_profile("00000000-0000-0000-0000-000000000000") is None
+
+
+@pytest.mark.anyio
 async def test_dev_reset_wipes_a_leads_history(database):
     """0025: APP_ENV=dev "Reset" makes a lead fresh: cold sequence, replies,
     answers, meetings, nurture, engagement and suppression all go; our own DNC

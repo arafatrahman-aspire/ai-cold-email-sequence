@@ -191,3 +191,38 @@ def test_dev_reset_only_in_dev_and_only_for_admins(client, monkeypatch):
     assert r.status_code == 200 and r.json() == {"outcome": "reset", "cold_emails": 3} and seen == [lead]
     assert c.post("/dev/leads/00000000-0000-0000-0000-000000000002/reset").status_code == 409
     assert c.post("/dev/leads/not-a-uuid/reset").status_code == 422
+
+
+def test_lead_directory_builds_filters_and_checks_values(client, monkeypatch):
+    """Leads page: query parameters become one filter object; unknown values are refused."""
+    from app.nurture import options as noptions
+
+    c, _ = client
+    seen = []
+
+    async def directory(search, filters, sort, limit, offset, contactable, skip, cooldown, blocked, skip_ext):
+        seen.append((search, filters, sort, limit, offset, cooldown, blocked))
+        return {"leads": [], "total": 0, "stages": {}, "attention": 0}
+
+    async def load():
+        return {"cooldown_days": 30, "blocked_lead_statuses": ["DNC"], "skip_if_in_email_nurture": True}
+
+    monkeypatch.setattr(repo, "lead_directory", directory)
+    monkeypatch.setattr(noptions, "load", load)
+    campaign = "00000000-0000-0000-0000-0000000000aa"
+    r = c.get("/lead-directory", params={
+        "search": " acme ", "stage": "replied, meeting", "tier": "hot,warm", "cold": "in_sequence",
+        "ready": "nurture", "country": "Bangladesh", "campaign_id": campaign, "attention": "true",
+        "active_days": 9999, "sort": "score", "limit": 500, "offset": 20})
+    assert r.status_code == 200
+    search, filters, sort, limit, offset, cooldown, blocked = seen[0]
+    assert (search, sort, limit, offset, cooldown, blocked) == ("acme", "score", 200, 20, 30, ["DNC"])
+    assert filters == {"stage": ["replied", "meeting"], "tier": ["Hot", "Warm"], "cold": "in_sequence",
+                       "ready": "nurture", "country": "Bangladesh", "campaign_id": campaign,
+                       "attention": True, "active_days": 3650}
+    # Nothing set: no filters at all.
+    c.get("/lead-directory")
+    assert seen[1][1] == {} and seen[1][2] == "activity"
+    for bad in ({"stage": "lost"}, {"tier": "lukewarm"}, {"cold": "maybe"}, {"sort": "random"},
+                {"persona": "ceo"}, {"campaign_id": "x"}):
+        assert c.get("/lead-directory", params=bad).status_code == 422, bad

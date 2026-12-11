@@ -256,7 +256,7 @@ function ReplyDetail({ reply, draft, onChanged, now }) {
           <strong><LeadLink leadId={reply.lead_id}>{reply.from_email}</LeadLink></strong>
           <span className="muted">
             {reply.extracted?.source === 'nurture'
-              ? <>Reply to an Email Nurture email · <a href="#nurture/leads">Email Nurture → Leads</a></>
+              ? <>Reply to an Email Nurture email · <a href="#leads">Leads</a></>
               : [reply.job_title, reply.company].filter(Boolean).join(' · ') || 'No job title or company'}
           </span>
         </div>

@@ -33,6 +33,7 @@ never altered. The single write to a shared table anywhere is setting
 | `0023_campaign_stats.sql` | Statistics for one campaign or all cold email (funnel, each email, activity per day, where leads are) and a campaign's lead list. Read only |
 | `0024_research_and_noshows.sql` | Campaign AI insights (web research, editable), a per-company news cache for email 1, and meeting outcomes (held / no-show) with the no-show reschedule email and its statistics |
 | `0025_dev_reset.sql` | Test environments only (`APP_ENV=dev`): **Reset** on the Leads page deletes one lead's whole history (cold emails, replies, answers, meetings, nurture, engagement, suppression; clears a DNC this project set) so it can be enrolled as new. Adds one function; no data is changed by running it |
+| `0026_lead_directory.sql` | One **Leads** page for everything: every lead with its cold sequence, Email Nurture, replies, meetings and engagement in one row, a stage, filters and search; and what the shared tables know about a lead (Apollo/prospect data, company profile, score) for the lead page. Read only |
 
 `0017` replaces two functions first defined in `0001` and `0004`. If you ever
 re-run `0001` or `0004`, run `0017` again afterwards. `0021` replaces several

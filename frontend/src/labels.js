@@ -178,3 +178,18 @@ export function nurtureOutcome(o) {
   if (tier) return tier === 'Hot' ? 'Hot: for sales, not nurture' : `Score: ${tier} (only Warm and Cold join)`
   return o
 }
+
+// Where a lead is in its journey, one word for the Leads page (0026
+// lead_directory "stage"). [badge tone, label, what it means, tile colour]
+export const LEAD_STAGES = {
+  new: ['neutral', 'New', 'Never contacted', 'sky'],
+  in_sequence: ['info', 'In cold sequence', 'Cold emails are going out', 'lilac'],
+  nurturing: ['info', 'In nurture', 'Getting Email Nurture emails', 'butter'],
+  replied: ['good', 'Replied', 'Wrote back', 'mint'],
+  meeting: ['good', 'Meeting', 'A meeting was booked', 'peach'],
+  handed_off: ['good', 'With sales', 'Handed over to sales', 'rose'],
+  finished: ['neutral', 'Finished', 'A sequence ended, nothing running now', 'grey'],
+  dnc: ['critical', 'Do not contact', 'DNC, unsubscribed or bounced', 'red'],
+}
+export const LEAD_STAGE_ORDER = ['new', 'in_sequence', 'nurturing', 'replied', 'meeting', 'handed_off', 'finished', 'dnc']
+export const TIER_TONE = { Hot: 'critical', Warm: 'warning', Cold: 'info' }

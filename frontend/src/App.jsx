@@ -7,12 +7,11 @@ import Deliverability from './components/Deliverability.jsx'
 import Diagnostics from './components/Diagnostics.jsx'
 import DraftReview from './components/DraftReview.jsx'
 import EmailDesign from './components/EmailDesign.jsx'
-import Enroll from './components/Enroll.jsx'
+import LeadsPage from './components/leads/LeadsPage.jsx'
 import Settings from './components/Settings.jsx'
 import NurtureContent from './components/nurture/NurtureContent.jsx'
 import NurtureCalendar from './components/nurture/NurtureCalendar.jsx'
 import NurtureDashboard from './components/nurture/NurtureDashboard.jsx'
-import NurtureLeads from './components/nurture/NurtureLeads.jsx'
 import NurtureReview, { NurtureHandoffs } from './components/nurture/NurtureReview.jsx'
 import NurtureSettings from './components/nurture/NurtureSettings.jsx'
 import AnswerLibrary from './components/triage/AnswerLibrary.jsx'
@@ -27,6 +26,7 @@ import { Badge, ConfirmHost, Toaster, UserContext, isAdminUser, toast, useAutoRe
 // part picks a view inside a page (#outreach/drafts/held).
 const ICONS = {
   overview: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+  leads: 'M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM22 19v-1a4 4 0 0 0-3-3.9M16 5.1a3 3 0 0 1 0 5.8',
   outreach: 'M21 3L10 14M21 3l-7 18-4-7-7-4z',
   replies: 'M4 13l3-8h10l3 8v6H4zM4 13h5l1 2h4l1-2h5',
   nurture: 'M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z',
@@ -40,8 +40,9 @@ const ICONS = {
 // [id, title, icon, tabs: [[id, label, admin only]], admin only]
 const AREAS = [
   ['overview', 'Overview', 'overview', []],
+  ['leads', 'Leads', 'leads', []],
   ['outreach', 'Cold outreach', 'outreach', [
-    ['campaigns', 'Campaigns'], ['leads', 'Leads'], ['drafts', 'Drafts'],
+    ['campaigns', 'Campaigns'], ['drafts', 'Drafts'],
     ['deliverability', 'Deliverability'], ['design', 'Email design'],
   ]],
   ['replies', 'Replies', 'replies', [
@@ -49,7 +50,7 @@ const AREAS = [
     ['meetings', 'Meetings'], ['library', 'Answer library'],
   ]],
   ['nurture', 'Email Nurture', 'nurture', [
-    ['dashboard', 'Dashboard'], ['leads', 'Leads'], ['review', 'Review'], ['schedule', 'Schedule'],
+    ['dashboard', 'Dashboard'], ['review', 'Review'], ['schedule', 'Schedule'],
     ['handoffs', 'Hand-offs'], ['content', 'Content'],
   ]],
   ['settings', 'Settings', 'settings', [
@@ -59,7 +60,7 @@ const AREAS = [
 
 // Old addresses (bookmarks, alert emails) -> where that page lives now.
 const ALIASES = {
-  campaigns: 'outreach/campaigns', enroll: 'outreach/leads', drafts: 'outreach/drafts',
+  campaigns: 'outreach/campaigns', enroll: 'leads', 'outreach/leads': 'leads', 'nurture/leads': 'leads', drafts: 'outreach/drafts',
   deliverability: 'outreach/deliverability', design: 'outreach/design', preview: 'settings/diagnostics/preview',
   tools: 'settings/diagnostics/persona', diagnostics: 'settings/diagnostics',
   'triage/replies/drafts': 'replies/answers', 'triage/replies/snoozed': 'replies/snoozed',
@@ -319,7 +320,7 @@ function Console({ user, onLogout }) {
         <a className="btn btn-primary btn-block" href="#outreach/campaigns/new"><Icon d={ICONS.plus} /> New campaign</a>
         <nav className="side-nav">
           {areas.map(([id, title, icon, tabs]) => (
-            <a key={id} href={hrefFor(id, tabs[0]?.[0])} className={`side-link ${area === id ? 'is-active' : ''}`}
+            <a key={id} href={hrefFor(id, tabs[0]?.[0])} className={`side-link ${area === id || (area === 'lead' && id === 'leads') ? 'is-active' : ''}`}
               aria-current={area === id ? 'page' : undefined}>
               <Icon d={ICONS[icon]} />
               <span>{title}</span>
@@ -355,7 +356,7 @@ function Console({ user, onLogout }) {
         </div>
         <header className="page-header">
           <div className="page-heading">
-            <h1>{area === 'lead' ? 'Lead journey' : current?.[1]}</h1>
+            <h1>{area === 'lead' ? 'Lead' : current?.[1]}</h1>
             <div className="page-status">
               {healthError ? <Badge tone="critical">Backend offline</Badge>
                 : health && health.database !== 'ok' ? <Badge tone="warning">Database unavailable</Badge> : null}
@@ -376,11 +377,11 @@ function Console({ user, onLogout }) {
           <DeliverabilityBanner alerts={alerts} />
 
           <div className="page" key={area === 'lead' ? tab : page}>
-            {area === 'lead' && <LeadJourney leadId={tab} />}
+            {area === 'lead' && <LeadJourney leadId={tab} dev={health?.environment === 'dev'} />}
+            {area === 'leads' && <LeadsPage dev={health?.environment === 'dev'} />}
             {area === 'overview' && <Dashboard health={health} onRefreshHealth={refreshHealth} />}
 
             {page === 'outreach/campaigns' && <Campaigns view={view} />}
-            {page === 'outreach/leads' && <Enroll dev={health?.environment === 'dev'} />}
             {page === 'outreach/drafts' && <DraftReview view={view} onView={setView} />}
             {page === 'outreach/deliverability' && <Deliverability />}
             {page === 'outreach/design' && <EmailDesign />}
@@ -392,7 +393,6 @@ function Console({ user, onLogout }) {
             {page === 'replies/library' && <AnswerLibrary />}
 
             {page === 'nurture/dashboard' && <NurtureDashboard />}
-            {page === 'nurture/leads' && <NurtureLeads />}
             {page === 'nurture/review' && <NurtureReview />}
             {page === 'nurture/schedule' && <NurtureCalendar />}
             {page === 'nurture/handoffs' && <NurtureHandoffs />}

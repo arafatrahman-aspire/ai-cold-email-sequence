@@ -14,7 +14,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -315,6 +315,63 @@ async def remove_from_sequence(request: RemoveRequest, user: dict = Depends(requ
         outcome = await repo.remove_from_sequence(str(lead_id), f"removed from the sequence by {who}")
         results.append({"lead_id": str(lead_id), "outcome": outcome})
     return {"removed": sum(r["outcome"] == "removed" for r in results), "results": results}
+
+
+DIRECTORY_CHOICES = {
+    "cold": ("not_enrolled", "in_sequence", "finished"),
+    "nurture": ("not_in", "in_nurture", "finished"),
+    "ready": ("cold", "nurture"),
+    "persona": ("ciso", "it", "hr"),
+    "sort": ("activity", "newest", "name", "score"),
+}
+
+
+@app.get("/lead-directory", dependencies=[Depends(require_user)])
+async def lead_directory(
+    search: Optional[str] = None, stage: Optional[str] = None, tier: Optional[str] = None,
+    cold: Optional[str] = None, nurture: Optional[str] = None, ready: Optional[str] = None,
+    source: Optional[str] = None, country: Optional[str] = None, industry: Optional[str] = None,
+    persona: Optional[str] = None, campaign_id: Optional[UUID] = None,
+    replied: bool = False, attention: bool = False, active_days: Optional[int] = None,
+    sort: str = "activity", limit: int = 50, offset: int = 0,
+) -> dict:
+    """The Leads page: every lead with its cold, nurture, reply, meeting and
+    engagement state and one "stage", filtered. ``stage`` and ``tier`` take
+    comma-separated values. Each lead says why it cannot join the cold
+    sequence (``cold_blocked``) or nurture (``nurture_blocked``) now, or null."""
+    from app.nurture import options as noptions
+
+    stages = [x.strip() for x in (stage or "").split(",") if x.strip()]
+    tiers = [x.strip().title() for x in (tier or "").split(",") if x.strip()]
+    bad = set(stages) - set(repo.LEAD_STAGES)
+    if bad:
+        raise HTTPException(status_code=422, detail=f"unknown stage: {', '.join(sorted(bad))}")
+    if set(tiers) - {"Hot", "Warm", "Cold"}:
+        raise HTTPException(status_code=422, detail="tier must be Hot, Warm or Cold")
+    for name, value in (("cold", cold), ("nurture", nurture), ("ready", ready), ("persona", persona), ("sort", sort)):
+        if value and value not in DIRECTORY_CHOICES[name]:
+            raise HTTPException(status_code=422, detail=f"{name} must be one of: {', '.join(DIRECTORY_CHOICES[name])}")
+    filters: dict[str, Any] = {k: v for k, v in {
+        "stage": stages, "tier": tiers, "cold": cold, "nurture": nurture, "ready": ready,
+        "source": (source or "").strip()[:100] or None, "country": (country or "").strip()[:100] or None,
+        "industry": (industry or "").strip()[:150] or None, "persona": persona,
+        "campaign_id": str(campaign_id) if campaign_id else None,
+        "replied": replied or None, "attention": attention or None,
+        "active_days": max(1, min(active_days, 3650)) if active_days else None,
+    }.items() if v}
+    contactable = await settings_store.contactable_statuses()
+    skip_nurture = bool(await settings_store.get("skip_if_in_email_nurture"))
+    cfg = await noptions.load()
+    return await repo.lead_directory(
+        (search or "").strip()[:100] or None, filters, sort, max(1, min(limit, 200)), max(0, offset),
+        contactable, skip_nurture, int(cfg["cooldown_days"]), list(cfg["blocked_lead_statuses"]),
+        bool(cfg["skip_if_in_email_nurture"]))
+
+
+@app.get("/lead-directory/options", dependencies=[Depends(require_user)])
+async def lead_directory_options() -> dict:
+    """What the Leads page filters offer: sources, countries, industries, campaigns, scores."""
+    return await repo.lead_directory_options()
 
 
 @app.post("/dev/leads/{lead_id}/reset")
@@ -1024,6 +1081,8 @@ async def lead_journey(lead_id: UUID) -> dict:
     journey["engagement"] = await repo.lead_engagement(str(lead_id))
     # Recent news found about the company before email 1 (0024).
     journey["research"] = await repo.lead_research(str(lead_id))
+    # What the shared tables know: prospect (Apollo) data, company profile, score (0026).
+    journey["profile"] = await repo.lead_profile(str(lead_id))
     return journey
 
 

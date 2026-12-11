@@ -96,8 +96,8 @@ export const api = {
   upcoming: (limit = 8) => request('GET', `/upcoming?limit=${limit}`),
   enrollments: (statuses) =>
     request('GET', `/enrollments${statuses ? `?status=${encodeURIComponent(statuses.join(','))}` : ''}`),
-  leads: ({ search = '', view = 'all', limit = 50, offset = 0 } = {}) =>
-    request('GET', `/leads?${new URLSearchParams({ search, view, limit, offset })}`),
+  leadDirectory: (params) => request('GET', `/lead-directory?${query(params)}`),
+  leadDirectoryOptions: () => request('GET', '/lead-directory/options'),
   removeFromSequence: (leadIds) => request('POST', '/enrollments/remove', { lead_ids: leadIds }),
   devResetLead: (leadId) => request('POST', `/dev/leads/${encodeURIComponent(leadId)}/reset`),
   campaigns: () => request('GET', '/campaigns'),
@@ -161,7 +161,6 @@ export const api = {
   nurtureStatus: () => request('GET', '/nurture/status'),
   nurtureStats: (start, end) => request('GET', `/nurture/stats?${query({ start, end })}`),
   nurtureEnrollments: (params) => request('GET', `/nurture/enrollments?${query(params)}`),
-  nurtureLeads: (params) => request('GET', `/nurture/leads?${query(params)}`),
   nurtureEnrollment: (id) => request('GET', `/nurture/enrollments/${encodeURIComponent(id)}`),
   nurtureAction: (id, action, body) =>
     request('POST', `/nurture/enrollments/${encodeURIComponent(id)}/${action}`, body),
